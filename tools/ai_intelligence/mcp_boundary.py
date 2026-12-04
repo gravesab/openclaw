@@ -54,7 +54,9 @@ def _service_quarantined(service: str) -> bool:
     if base.scheme not in {"http", "https"} or base.hostname not in {"127.0.0.1", "localhost", "::1"}:
         return True
     port = base.port or (443 if base.scheme == "https" else 80)
-    status_url = f"{base.scheme}://{base.hostname}:{port}/quarantine/{service}"
+    # urlparse strips IPv6 brackets from hostname; put them back or the URL is invalid.
+    host = f"[{base.hostname}]" if ":" in base.hostname else base.hostname
+    status_url = f"{base.scheme}://{host}:{port}/quarantine/{service}"
     try:
         with urlopen(status_url, timeout=0.05) as response:
             body = json.loads(response.read().decode("utf-8"))

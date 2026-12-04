@@ -45,7 +45,7 @@ struct TaskDetailView: View {
                         HStack {
                             Text("Origin")
                             Spacer()
-                            TaskOriginBadge(origin: task.origin)
+                            TaskOriginBadge(task: task)
                         }
                         if let manufacturer = task.manufacturer, !manufacturer.isEmpty {
                             LabeledContent("Manufacturer", value: manufacturer)

@@ -121,7 +121,7 @@ final class PropertyStore: ObservableObject {
                 if selectedCategory != "All", task.categoryName != selectedCategory {
                     return false
                 }
-                if let wanted = originFilter.matches, task.origin != wanted {
+                if !originFilter.includes(task) {
                     return false
                 }
                 if recentlyClearedTaskIDs.contains(task.id) {
@@ -131,8 +131,8 @@ final class PropertyStore: ObservableObject {
                     return searchWords.isEmpty
                         || TaskSearch.matches(fields: searchFields(for: task), words: searchWords)
                 }
-                if !task.isInSchedulingWindow() { return false }
-                switch filter {
+                if !originFilter.showsBeyondSchedulingWindow, !task.isInSchedulingWindow() { return false }
+                switch originFilter.ignoresStatusFilter ? .all : filter {
                 case .toDo:
                     if !task.isToDo() { return false }
                 case .all:
@@ -174,7 +174,7 @@ final class PropertyStore: ObservableObject {
             task.vendor ?? "",
             task.suppliesNeeded ?? "",
             task.primaryPartNumber ?? "",
-            task.origin.label,
+            task.originLabel,
             task.manufacturer ?? "",
             task.sourceManualName ?? "",
         ]
@@ -195,6 +195,14 @@ final class PropertyStore: ObservableObject {
     /// Sections by asset name (or area), A–Z; within section display title A–Z.
     var groupedTasks: [TaskGroupSection] {
         let filtered = filteredTasks
+        if originFilter.listsByDueDate {
+            guard !filtered.isEmpty else { return [] }
+            let byDue = filtered.sorted { lhs, rhs in
+                if lhs.nextDue != rhs.nextDue { return lhs.nextDue < rhs.nextDue }
+                return lhs.item.localizedCaseInsensitiveCompare(rhs.item) == .orderedAscending
+            }
+            return [TaskGroupSection(name: OriginFilter.workRequestSectionName, tasks: byDue)]
+        }
         var buckets: [String: [MaintenanceTask]] = [:]
         for task in filtered {
             let key = TaskTitle.displayAssetName(task: task, assets: assets)
@@ -372,7 +380,9 @@ final class PropertyStore: ObservableObject {
                 confirmCurrentMeter: confirmCurrentMeter
             )
             showCleared(updated)
-            statusMessage = "Marked \(updated.area) / \(updated.item) done"
+            statusMessage = updated.isActive
+                ? "Marked \(updated.area) / \(updated.item) done"
+                : "Closed work request \(updated.item)"
             await refreshAssets()
             return true
         } catch {
@@ -428,7 +438,10 @@ final class PropertyStore: ObservableObject {
 
     /// Done or Bypass: leave the list right away.
     func showCleared(_ updated: MaintenanceTask) {
-        if let index = tasks.firstIndex(where: { $0.id == updated.id }) {
+        // A completed work-request task comes back inactive: it is done for good.
+        if !updated.isActive {
+            tasks.removeAll { $0.id == updated.id }
+        } else if let index = tasks.firstIndex(where: { $0.id == updated.id }) {
             tasks[index] = updated
         }
         recentlyBypassedTaskIDs.remove(updated.id)

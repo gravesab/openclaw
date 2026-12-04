@@ -32,6 +32,9 @@ struct TaskListView: View {
                         TaskRowView(
                             task: task,
                             groupName: section.name,
+                            assetName: store.originFilter.listsByDueDate
+                                ? TaskTitle.displayAssetName(task: task, assets: store.assets)
+                                : nil,
                             onComplete: { completingTask = task },
                             onBypass: { action in
                                 bypassRequest = TaskBypassRequest(task: task, action: action)
@@ -117,6 +120,8 @@ struct TaskListView: View {
 struct TaskRowView: View {
     let task: MaintenanceTask
     let groupName: String
+    /// Shown under the title when the list is not grouped by asset.
+    var assetName: String? = nil
     let onComplete: () -> Void
     let onBypass: (TaskBypassAction) -> Void
 
@@ -132,6 +137,11 @@ struct TaskRowView: View {
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    if let assetName {
+                        Label(assetName, systemImage: "shippingbox")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     if let eta = TaskTitle.estimatedTimeLabel(minutes: task.estimatedMinutes) {
                         Text(eta)
                             .font(.caption)
@@ -165,7 +175,7 @@ struct TaskRowView: View {
             .layoutPriority(1)
 
             VStack(alignment: .trailing, spacing: 8) {
-                TaskOriginBadge(origin: task.origin)
+                TaskOriginBadge(task: task)
                 Button("Done", action: onComplete)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -194,18 +204,23 @@ struct TaskRowView: View {
 }
 
 struct TaskOriginBadge: View {
-    let origin: TaskOrigin
+    let task: MaintenanceTask
 
     var body: some View {
-        Text(origin.label)
+        Text(task.originLabel)
             .font(.caption2)
             .fontWeight(.bold)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(origin == .manufacturer ? Color.blue.opacity(0.16) : Color.orange.opacity(0.16))
-            .foregroundStyle(origin == .manufacturer ? Color.blue : Color.orange)
+            .background(tint.opacity(0.16))
+            .foregroundStyle(tint)
             .clipShape(Capsule())
+    }
+
+    private var tint: Color {
+        if task.isWorkRequest { return .purple }
+        return task.origin == .manufacturer ? .blue : .orange
     }
 }

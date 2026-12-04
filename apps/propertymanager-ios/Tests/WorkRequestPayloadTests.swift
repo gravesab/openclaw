@@ -213,6 +213,24 @@ final class WorkRequestPayloadTests: XCTestCase {
         XCTAssertNotEqual(attempts[1].1, originalKey)
     }
 
+    func testClientRejectionDropsUploadedAttachmentsSoPhotosUploadAgain() async {
+        var draft = WorkRequestIntakeDraft()
+        draft.description = "Photo was refused"
+        draft.assetID = asset
+        draft.dueChoice = .weeks(2)
+        draft.attachmentIDs = ["expired-attachment"]
+
+        do {
+            _ = try await draft.submit(validAssetIDs: [asset]) { _, _ in
+                throw PropertyAPIError.httpStatus(409, "ATTACHMENT_UNAVAILABLE")
+            }
+            XCTFail("Expected HTTP 409")
+        } catch {}
+
+        XCTAssertFalse(draft.hasFrozenSubmission)
+        XCTAssertTrue(draft.attachmentIDs.isEmpty)
+    }
+
     func testServer5xxAndTransientStatusesKeepFrozenRetryState() async throws {
         XCTAssertTrue(PropertyAPIError.httpStatus(400, "Bad Request").isClientValidationError)
         XCTAssertTrue(PropertyAPIError.httpStatus(409, "Conflict").isClientValidationError)

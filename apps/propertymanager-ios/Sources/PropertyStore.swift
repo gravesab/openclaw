@@ -124,7 +124,9 @@ final class PropertyStore: ObservableObject {
                 if !originFilter.includes(task) {
                     return false
                 }
-                if recentlyClearedTaskIDs.contains(task.id) {
+                // The Work Requests view lists every open request by due date, including one
+                // just rescheduled; other views hide tasks cleared this session.
+                if !originFilter.showsBeyondSchedulingWindow, recentlyClearedTaskIDs.contains(task.id) {
                     return false
                 }
                 if recentlyBypassedTaskIDs.contains(task.id) {
@@ -523,6 +525,9 @@ final class PropertyStore: ObservableObject {
         idempotencyKey: String
     ) async throws -> SubmittedWorkRequest {
         let result = try await client.submitWorkRequest(payload, idempotencyKey: idempotencyKey)
+        // Saving creates the request's task, so reload the list to show it. The request is
+        // already saved; a failed reload must not report the submission as failed.
+        try? await loadTasksAndCategories()
         statusMessage = "Submitted work request \(result.requestNumber)"
         return result
     }

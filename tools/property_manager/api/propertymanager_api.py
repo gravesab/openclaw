@@ -1543,6 +1543,7 @@ def complete_task(task_id: str):
                 meter_result=meter_result,
                 operator_identity=getattr(g, "operator_identity", None),
                 integration_identity=getattr(g, "integration_identity", None),
+                close_work_request=source_request is not None,
             )
         except RuntimeError as exc:
             return error_response("DB_ERROR", str(exc), status=500)
@@ -1552,13 +1553,6 @@ def complete_task(task_id: str):
                 "Task or meter changed before completion; reload and confirm the current reading.",
                 status=409,
             )
-        if source_request is not None:
-            try:
-                pm_db.execute_script(close_work_request_statements(
-                    task_id, str(source_request["id"]), getattr(g, "operator_identity", None)
-                ))
-            except RuntimeError as exc:
-                return error_response("DB_ERROR", str(exc), status=500)
     else:
         statements: list[tuple] = [
             (
@@ -1593,7 +1587,7 @@ def complete_task(task_id: str):
         )
         if source_request is not None:
             statements.extend(close_work_request_statements(
-                task_id, str(source_request["id"]), getattr(g, "operator_identity", None)
+                task_id, getattr(g, "operator_identity", None)
             ))
 
         try:

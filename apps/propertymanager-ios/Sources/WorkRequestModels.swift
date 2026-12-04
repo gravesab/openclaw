@@ -131,9 +131,12 @@ struct WorkRequestIntakeDraft {
     }
 
     /// Clears the frozen retry and rotates the key. The edited draft can then be submitted as a new request.
+    /// Uploaded attachment IDs are dropped too: a rejection can mean they expired or were refused,
+    /// so the next attempt uploads the selected photos again.
     mutating func releaseFrozenSubmission() {
         frozenSubmission = nil
         frozenIdempotencyKey = nil
+        attachmentIDs = []
         idempotencyKey = UUID().uuidString
     }
 

@@ -134,23 +134,31 @@ def work_request_for_task(task_id: str) -> dict | None:
     )
 
 
-def close_work_request_statements(task_id: str, request_id: str, actor: str | None) -> list[tuple]:
-    """A work-request task is done once: completing it retires the task and closes the request."""
+def close_work_request_statements(task_id: str, actor: str | None) -> list[tuple]:
+    """A work-request task is done once: completing it retires the task and closes the request.
+
+    One statement, so the closed event is written only when the request really moved
+    from converted to closed and a repeated completion changes nothing.
+    """
     return [
         (
-            "UPDATE propertymanager.maintenance_tasks SET is_active = false, updated_at = now() WHERE id = %s",
-            (task_id,),
-        ),
-        (
-            """UPDATE propertymanager.maintenance_tasks SET intake_state = 'closed', updated_at = now()
-               WHERE id = %s AND kind = 'Work Request' AND intake_state = 'converted'""",
-            (request_id,),
-        ),
-        (
-            """INSERT INTO propertymanager.maintenance_task_intake_events
+            """WITH retired_task AS (
+                   UPDATE propertymanager.maintenance_tasks SET is_active = false, updated_at = now()
+                   WHERE id = %s AND is_active = true
+                   RETURNING id
+               ), closed_request AS (
+                   UPDATE propertymanager.maintenance_tasks request
+                   SET intake_state = 'closed', updated_at = now()
+                   FROM retired_task task
+                   WHERE request.converted_task_id = task.id
+                     AND request.kind = 'Work Request' AND request.intake_state = 'converted'
+                   RETURNING request.id
+               )
+               INSERT INTO propertymanager.maintenance_task_intake_events
                    (id, task_id, from_state, to_state, actor, reason)
-               VALUES (%s, %s, 'converted', 'closed', %s, 'task completed')""",
-            (str(uuid4()), request_id, actor or "propertymanager"),
+               SELECT %s, request.id, 'converted', 'closed', %s, 'task completed'
+               FROM closed_request request""",
+            (task_id, str(uuid4()), actor or "propertymanager"),
         ),
     ]
 

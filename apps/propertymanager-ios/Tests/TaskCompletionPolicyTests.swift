@@ -237,6 +237,20 @@ final class WorkRequestTaskFilterTests: XCTestCase {
     }
 
     @MainActor
+    func testRescheduledWorkRequestStaysInTheWorkRequestsView() throws {
+        let store = PropertyStore()
+        let request = try task(origin: "owner", workRequestID: UUID())
+        store.tasks = [request]
+        // Rescheduled past the window: other views drop it, Work Requests keeps listing it.
+        store.showBypassed(request, keepListed: false)
+        store.originFilter = .all
+        store.filter = .all
+        XCTAssertFalse(store.filteredTasks.contains { $0.id == request.id })
+        store.originFilter = .workRequest
+        XCTAssertTrue(store.filteredTasks.contains { $0.id == request.id })
+    }
+
+    @MainActor
     func testCompletedWorkRequestTaskLeavesTheList() throws {
         let store = PropertyStore()
         var request = try task(origin: "owner", workRequestID: UUID())

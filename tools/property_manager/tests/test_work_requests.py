@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
@@ -613,6 +614,38 @@ class WorkRequestTests(unittest.TestCase):
         self.assertTrue(any("INSERT INTO propertymanager.maintenance_completions" in sql for sql in statements))
         self.assertTrue(any("SET is_active = false" in sql for sql in statements))
         self.assertTrue(any("intake_state = 'closed'" in sql for sql in statements))
+
+    def test_closing_statement_writes_the_event_only_when_the_request_closes(self):
+        import work_requests
+
+        statements = work_requests.close_work_request_statements("task", "operator")
+        self.assertEqual(len(statements), 1)
+        sql, params = statements[0]
+        # Retire only an active task, close only a converted request, log only that change.
+        self.assertIn("WHERE id = %s AND is_active = true", sql)
+        self.assertIn("FROM retired_task task", sql)
+        self.assertIn("request.intake_state = 'converted'", sql)
+        self.assertIn("FROM closed_request request", sql)
+        self.assertNotIn("VALUES", sql)
+        self.assertEqual(params[0], "task")
+        self.assertEqual(params[2], "operator")
+
+    def test_metered_work_request_completion_closes_in_the_same_statement(self):
+        task = {"id": "task", "frequency": "One time", "warning_days": 7, "asset_id": "asset",
+                "schedule_kind": "calendar", "kind": "Scheduled", "intake_state": None}
+        source = {"id": "request-1", "intake_state": "converted"}
+        meter = {"applied_meter": True, "meter_value_decimal": Decimal("5"), "asset_id": "asset",
+                 "meter_reading_id": "reading"}
+        with mock.patch.object(self.api.pm_db, "execute_one_json",
+                               side_effect=[task, source, {"id": "task", "is_active": False}]), \
+             mock.patch.object(self.api.ms, "complete_task_meter", return_value=meter), \
+             mock.patch.object(self.api.ms, "apply_task_completion_transaction", return_value=True) as apply, \
+             mock.patch.object(self.api.pm_db, "execute_script") as write, \
+             mock.patch.object(self.api, "enrich_tasks", side_effect=lambda rows: rows):
+            response = self.client.post("/tasks/task/complete", json={}, headers=self.headers())
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(apply.call_args.kwargs["close_work_request"])
+        write.assert_not_called()
 
     def test_completing_an_ordinary_task_does_not_touch_intake(self):
         task = {"id": "task", "frequency": "Monthly", "warning_days": 7, "asset_id": "asset",

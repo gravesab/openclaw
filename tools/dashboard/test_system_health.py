@@ -179,6 +179,134 @@ class SystemHealthTests(unittest.TestCase):
                 {"ready": False, "status": "Disabled"},
             )
 
+    def test_dev_environment_probes_docker_gateway_and_omits_prod_only_services(self):
+        omlx = {"connected": True, "status": "Online"}
+        propertymanager_mcp = {"ready": True, "status": "Ready (on demand)"}
+        llama_cpp = {"connected": True, "status": "Online"}
+
+        def fake_run_command(cmd):
+            if cmd[:2] == ["docker", "inspect"]:
+                return "running healthy"
+            if cmd[:2] == ["docker", "ps"]:
+                return "ranch-sentinel-redis\nopenclaw-ai-postgres-dev\n"
+            return "active"
+
+        with (
+            mock.patch.dict(
+                dashboard.os.environ,
+                {"OPENCLAW_DASHBOARD_ENVIRONMENT": "DEV"},
+                clear=True,
+            ),
+            mock.patch.object(dashboard, "run_command", side_effect=fake_run_command) as run_cmd,
+            mock.patch.object(dashboard, "_ollama_health", return_value="healthy"),
+        ):
+            services = dashboard.build_system_health(
+                omlx,
+                propertymanager_mcp,
+                llama_cpp,
+            )
+
+        by_name = {name: (scope, status, color) for name, scope, status, color in services}
+        self.assertEqual(by_name["OpenClaw Gateway"], ("Container", "Connected", "#16a34a"))
+        self.assertEqual(by_name["Redis"], ("Container", "Connected", "#16a34a"))
+        self.assertEqual(by_name["PostgreSQL"], ("Container", "Connected", "#16a34a"))
+        self.assertNotIn("OpenClaw Listener", by_name)
+        self.assertNotIn("Home Assistant", by_name)
+        self.assertNotIn("Scrypted", by_name)
+        inspect_calls = [c.args[0] for c in run_cmd.call_args_list if c.args[0][:2] == ["docker", "inspect"]]
+        self.assertEqual(len(inspect_calls), 1)
+        self.assertEqual(inspect_calls[0][2], dashboard.DEV_GATEWAY_CONTAINER)
+
+        with mock.patch.object(dashboard, "run_command", return_value="exited unhealthy"):
+            self.assertEqual(dashboard._dev_gateway_container_health(), "offline")
+
+    def test_models_resolve_from_registry_aliases_and_env_override(self):
+        with mock.patch.dict(dashboard.os.environ, {}, clear=True):
+            resolved = dashboard.resolve_dashboard_models()
+        self.assertIn("nomic-embed-text:latest", resolved)
+        self.assertIn("hermes3:8b", resolved)
+        self.assertIn("llama3.2:3b", resolved)
+        self.assertNotIn("gemma3:12b", resolved)
+        self.assertNotIn("gpt-oss:20b", resolved)
+        self.assertNotIn("glm-4.7-flash:latest", resolved)
+
+        with mock.patch.dict(
+            dashboard.os.environ,
+            {"OPENCLAW_DASHBOARD_MODELS": "qwen3.5:9b, llama3.2:3b, qwen3.5:9b"},
+            clear=True,
+        ):
+            overridden = dashboard._configured_dashboard_models()
+            panel = dashboard.model_status_panel_html(
+                {
+                    "connected": True,
+                    "endpoint": "http://127.0.0.1:11434/api/tags",
+                    "model_names": ["qwen3.5:9b", "llama3.2:3b"],
+                }
+            )
+        self.assertEqual(overridden, ["qwen3.5:9b", "llama3.2:3b"])
+        self.assertIn("qwen3.5:9b", panel)
+        self.assertNotIn("FAILED:", panel)
+
+        fallback = dashboard.resolve_dashboard_models(
+            registry_path="/nonexistent/model_registry.json",
+            env_override="",
+        )
+        self.assertEqual(fallback, dashboard.DEFAULT_OLLAMA_MODELS)
+
+    def test_m4_health_panel_uses_ollama_http_ps_and_tags_fallback_without_ssh(self):
+        ollama = {
+            "connected": True,
+            "response_ms": 12,
+            "model_count": 3,
+            "detected_models": "qwen3.5:9b, hermes3:8b, llama3.2:3b",
+        }
+        omlx = {"connected": False, "status": "Offline", "response_ms": "n/a", "model_count": 0, "detected_models": ""}
+        llama_cpp = {"connected": True, "status": "Online", "response_ms": 4, "model_count": 1, "detected_models": "qwen3.5-9b"}
+
+        with (
+            mock.patch.object(dashboard, "M4_SSH_KEY", "/missing/key"),
+            mock.patch.object(dashboard.Path, "is_file", return_value=False),
+            mock.patch.object(
+                dashboard,
+                "get_ollama_running_models",
+                return_value={
+                    "ok": True,
+                    "models": ["qwen3.5:9b"],
+                    "loaded_count": 1,
+                    "vram_bytes": int(6.6 * (1024**3)),
+                },
+            ),
+        ):
+            loaded_html = dashboard.m4_ai_health_panel_html(ollama, omlx, llama_cpp)
+        self.assertIn("Online via HTTP API (1 loaded: qwen3.5:9b)", loaded_html)
+        self.assertIn("Ollama VRAM (/api/ps): 6.6 GiB", loaded_html)
+        self.assertNotIn("Status: unknown", loaded_html)
+        self.assertNotIn("Used: unknown GiB", loaded_html)
+
+        with (
+            mock.patch.object(dashboard, "M4_SSH_KEY", "/missing/key"),
+            mock.patch.object(dashboard.Path, "is_file", return_value=False),
+            mock.patch.object(
+                dashboard,
+                "get_ollama_running_models",
+                return_value={"ok": True, "models": [], "loaded_count": 0, "vram_bytes": 0},
+            ),
+        ):
+            idle_html = dashboard.m4_ai_health_panel_html(ollama, omlx, llama_cpp)
+        self.assertIn("Online via HTTP API (idle, 0 loaded)", idle_html)
+
+        with (
+            mock.patch.object(dashboard, "M4_SSH_KEY", "/missing/key"),
+            mock.patch.object(dashboard.Path, "is_file", return_value=False),
+            mock.patch.object(
+                dashboard,
+                "get_ollama_running_models",
+                return_value={"ok": False, "models": [], "loaded_count": 0, "vram_bytes": 0},
+            ),
+        ):
+            tags_html = dashboard.m4_ai_health_panel_html(ollama, omlx, llama_cpp)
+        self.assertIn("Online via HTTP API (3 installed via /api/tags)", tags_html)
+
 
 if __name__ == "__main__":
     unittest.main()

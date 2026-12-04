@@ -163,14 +163,16 @@ PROPERTYMANAGER_MANUAL_LIBRARY_SERVICE_TOKEN = os.environ.get(
 REPORT_DIR = Path.home() / "ai/projects/openclaw/reports"
 GRAPH_DIR = REPORT_DIR / "graphs"
 TREND_FILE = REPORT_DIR / "trends.csv"
-MODELS = [
-    "llama3.2:3b",
+DEFAULT_OLLAMA_MODELS = [
+    "qwen3.5:9b",
     "hermes3:8b",
-    "gemma3:12b",
+    "llama3.2:3b",
     "nomic-embed-text:latest",
-    "gpt-oss:20b",
-    "glm-4.7-flash:latest",
 ]
+DEV_GATEWAY_CONTAINER = os.environ.get(
+    "OPENCLAW_DEV_GATEWAY_CONTAINER",
+    "openclawdev-openclaw-gateway-1",
+)
 
 BACKUP_DIR = Path.home() / "openclaw-backups"
 
@@ -202,6 +204,79 @@ AI_DEPLOYMENT_MAP_PATH = (
 AI_MODEL_RUNTIME_ALIASES_PATH = (
     OPENCLAW_ROOT / "config/ai_intelligence/model_runtime_aliases.json"
 )
+
+
+def resolve_dashboard_models(
+    *,
+    registry_path=None,
+    aliases_path=None,
+    env_override=None,
+):
+    """Resolve the Ollama model list from env override or model_registry.json + aliases."""
+    raw_override = (
+        env_override
+        if env_override is not None
+        else os.environ.get("OPENCLAW_DASHBOARD_MODELS", "")
+    )
+    if str(raw_override).strip():
+        seen = []
+        for token in str(raw_override).split(","):
+            name = token.strip()
+            if name and name not in seen:
+                seen.append(name)
+        if seen:
+            return seen
+
+    reg_path = Path(registry_path) if registry_path else AI_MODEL_REGISTRY_PATH
+    alias_path = Path(aliases_path) if aliases_path else AI_MODEL_RUNTIME_ALIASES_PATH
+    try:
+        registry = json.loads(reg_path.read_text(encoding="utf-8"))
+        aliases_doc = (
+            json.loads(alias_path.read_text(encoding="utf-8"))
+            if alias_path.is_file()
+            else {}
+        )
+        aliases = aliases_doc.get("aliases", {}) if isinstance(aliases_doc, dict) else {}
+        resolved = []
+        for entry in registry.get("models", []):
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("provider") != "Local Ollama":
+                continue
+            if entry.get("status") not in {"production", "production-fallback", "active"}:
+                continue
+            model_id = str(entry.get("id") or "").strip()
+            if not model_id:
+                continue
+            runtime_tags = aliases.get(model_id)
+            if isinstance(runtime_tags, list) and runtime_tags:
+                for tag in runtime_tags:
+                    cleaned = str(tag).strip()
+                    if cleaned and cleaned not in resolved:
+                        resolved.append(cleaned)
+        if resolved:
+            return resolved
+    except Exception:
+        pass
+    return list(DEFAULT_OLLAMA_MODELS)
+
+
+MODELS = resolve_dashboard_models()
+
+
+def _configured_dashboard_models():
+    if os.environ.get("OPENCLAW_DASHBOARD_MODELS", "").strip():
+        return resolve_dashboard_models()
+    return list(MODELS)
+
+
+def is_dev_dashboard_environment():
+    env_name = os.environ.get("OPENCLAW_DASHBOARD_ENVIRONMENT", "").strip().lower()
+    if env_name in {"dev", "development"}:
+        return True
+    if env_name in {"prod", "production"}:
+        return False
+    return os.environ.get("RANCH_ENV", "").strip().lower() == "dev"
 AI_APPROVAL_TOOL = (
     OPENCLAW_ROOT / "tools/ai_intelligence/approve_evaluation_lab.py"
 )
@@ -236,6 +311,26 @@ def run_command(cmd, timeout=20, env=None):
 def _container_health(name):
     names = run_command(["docker", "ps", "--format", "{{.Names}}"])
     return "healthy" if any(name in line for line in names.splitlines()) else "absent"
+
+
+def _dev_gateway_container_health(container_name=None):
+    target = (
+        container_name
+        or os.environ.get("OPENCLAW_DEV_GATEWAY_CONTAINER", "").strip()
+        or DEV_GATEWAY_CONTAINER
+    )
+    state = run_command(
+        [
+            "docker",
+            "inspect",
+            target,
+            "--format",
+            "{{.State.Status}} {{.State.Health.Status}}",
+        ]
+    ).strip().lower()
+    if state in {"running healthy", "running", "running <no value>"}:
+        return "healthy"
+    return "offline"
 
 
 def _ollama_health():
@@ -944,7 +1039,7 @@ def model_status_panel_html(ollama, run_live_checks=False):
         )
     else:
         installed_models = set(ollama.get("model_names", []))
-        for model in MODELS:
+        for model in _configured_dashboard_models():
             output += f"\n{model}\n"
             if model not in installed_models:
                 output += (
@@ -1008,7 +1103,7 @@ def live_model_health_api():
 
     installed_models = set(ollama.get("model_names", []))
     results = []
-    for model in MODELS:
+    for model in _configured_dashboard_models():
         if model not in installed_models:
             results.append(
                 {
@@ -1210,22 +1305,32 @@ def get_propertymanager_mcp_status():
 
 def build_system_health(omlx=None, propertymanager_mcp=None, llama_cpp=None):
     checks = []
+    dev_env = is_dev_dashboard_environment()
 
-    checks.append(
-        check_service(
-            "OpenClaw Gateway",
-            ["systemctl", "--user", "is-active", "openclaw-gateway.service"],
-            "User service",
+    if dev_env:
+        checks.append(
+            check_service(
+                "OpenClaw Gateway",
+                functools.partial(_dev_gateway_container_health, DEV_GATEWAY_CONTAINER),
+                "Container",
+            )
         )
-    )
+    else:
+        checks.append(
+            check_service(
+                "OpenClaw Gateway",
+                ["systemctl", "--user", "is-active", "openclaw-gateway.service"],
+                "User service",
+            )
+        )
 
-    checks.append(
-        check_service(
-            "OpenClaw Listener",
-            ["systemctl", "is-active", "openclaw-listener.service"],
-            "System service",
+        checks.append(
+            check_service(
+                "OpenClaw Listener",
+                ["systemctl", "is-active", "openclaw-listener.service"],
+                "System service",
+            )
         )
-    )
 
     checks.append(
         check_service(
@@ -1251,21 +1356,22 @@ def build_system_health(omlx=None, propertymanager_mcp=None, llama_cpp=None):
         )
     )
 
-    checks.append(
-        check_service(
-            "Home Assistant",
-            functools.partial(_container_health, "homeassistant"),
-            "Container",
+    if not dev_env:
+        checks.append(
+            check_service(
+                "Home Assistant",
+                functools.partial(_container_health, "homeassistant"),
+                "Container",
+            )
         )
-    )
 
-    checks.append(
-        check_service(
-            "Scrypted",
-            functools.partial(_container_health, "scrypted"),
-            "Container",
+        checks.append(
+            check_service(
+                "Scrypted",
+                functools.partial(_container_health, "scrypted"),
+                "Container",
+            )
         )
-    )
 
     checks.append(
         check_service(
@@ -2067,6 +2173,37 @@ def classify_m4_ssh_metrics_error(error=None, key_path=None):
     }
 
 
+def get_ollama_running_models(timeout=2):
+    """Query Ollama /api/ps over HTTP for loaded-model telemetry without SSH."""
+    parsed = urlparse(str(OLLAMA_HOST or "").strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return {"ok": False, "models": [], "loaded_count": 0, "vram_bytes": 0}
+    try:
+        resp = requests.get(f"{parsed.scheme}://{parsed.netloc}/api/ps", timeout=timeout)
+        resp.raise_for_status()
+        payload = resp.json()
+        raw_models = payload.get("models", []) if isinstance(payload, dict) else []
+        names = [
+            str(item.get("name") or item.get("model") or "").strip()
+            for item in raw_models
+            if isinstance(item, dict)
+        ]
+        names = [name for name in names if name]
+        vram_bytes = sum(
+            int(item.get("size_vram") or 0)
+            for item in raw_models
+            if isinstance(item, dict)
+        )
+        return {
+            "ok": True,
+            "models": names,
+            "loaded_count": len(names),
+            "vram_bytes": vram_bytes,
+        }
+    except Exception:
+        return {"ok": False, "models": [], "loaded_count": 0, "vram_bytes": 0}
+
+
 def m4_ai_health_panel_html(ollama=None, omlx=None, llama_cpp=None):
     ollama = ollama or get_m4_ollama_status()
     omlx = omlx or get_omlx_status()
@@ -2184,8 +2321,40 @@ PY_REMOTE
         m4["ssh_summary"] = classification["summary"]
         m4["error"] = classification["technical"]
 
+    if not m4["reachable"] and ollama["connected"]:
+        ps_info = get_ollama_running_models()
+        if ps_info["ok"]:
+            if ps_info["loaded_count"] > 0:
+                loaded_list = ", ".join(ps_info["models"][:3])
+                m4["ollama_process"] = (
+                    f"Online via HTTP API ({ps_info['loaded_count']} loaded: {loaded_list})"
+                )
+            else:
+                m4["ollama_process"] = "Online via HTTP API (idle, 0 loaded)"
+            if ps_info["vram_bytes"] > 0:
+                vram_gib = ps_info["vram_bytes"] / (1024**3)
+                m4["memory_note"] = f"Ollama VRAM (/api/ps): {vram_gib:.1f} GiB · host RAM requires SSH"
+            else:
+                m4["memory_note"] = "Ollama idle (/api/ps) · host RAM requires optional SSH metrics"
+        else:
+            m4["ollama_process"] = (
+                f"Online via HTTP API ({ollama.get('model_count', 0)} installed via /api/tags)"
+            )
+            m4["memory_note"] = "Optional SSH metrics not configured"
+        m4["ollama_cpu"] = "Optional SSH metrics not configured"
+        m4["uptime"] = "Optional SSH metrics not configured"
+
     ssh_status = m4["ssh_status"]
     ssh_color = "#22c55e" if m4["reachable"] else "#fbbf24"
+    memory_body = (
+        html_module.escape(m4["memory_note"])
+        if m4.get("memory_note")
+        else (
+            f"Used: {html_module.escape(str(m4['memory_used_gib']))} GiB / "
+            f"{html_module.escape(str(m4['memory_total_gib']))} GiB<br>"
+            f"Percent: {html_module.escape(str(m4['memory_percent']))}"
+        )
+    )
 
     html = f"""
 <div class='panel'>
@@ -2222,14 +2391,13 @@ Models: {llama_cpp.get('model_count', 0)}
 
 <div style="background:#0f172a;border:1px solid #334155;border-radius:10px;padding:15px;">
 <b>Memory</b><br><br>
-Used: {m4['memory_used_gib']} GiB / {m4['memory_total_gib']} GiB<br>
-Percent: {m4['memory_percent']}
+{memory_body}
 </div>
 
 <div style="background:#0f172a;border:1px solid #334155;border-radius:10px;padding:15px;">
 <b>Ollama Process</b><br><br>
-Status: {m4['ollama_process']}<br>
-CPU: {m4['ollama_cpu']}
+Status: {html_module.escape(str(m4['ollama_process']))}<br>
+CPU: {html_module.escape(str(m4['ollama_cpu']))}
 </div>
 
 </div>

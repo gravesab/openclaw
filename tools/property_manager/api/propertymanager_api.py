@@ -25,7 +25,12 @@ from decimal_utils import parse_decimal, decimal_to_db
 from errors import error_response, validation_error
 from mapping_proposals import register_mapping_routes
 from maintenance_proposals import register_maintenance_proposal_routes
-from work_requests import _sanitize_jpeg, register_work_request_routes
+from work_requests import (
+    _sanitize_jpeg,
+    close_work_request_statements,
+    register_work_request_routes,
+    work_request_for_task,
+)
 from handbook_api import register_handbook_routes
 from breachsense import quarantine_response
 
@@ -169,7 +174,10 @@ TASK_COLUMNS = """
     asset_id, schedule_kind, meter_interval_value, meter_interval_unit,
     last_done_meter_value, next_due_meter_value, deferred_until,
     completion_history, tools_required,
-    created_at, updated_at
+    created_at, updated_at,
+    (SELECT r.id FROM propertymanager.maintenance_tasks r
+     WHERE r.converted_task_id = maintenance_tasks.id AND r.kind = 'Work Request'
+     LIMIT 1) AS work_request_id
 """
 
 PATCHABLE_FIELDS = {
@@ -1473,6 +1481,8 @@ def complete_task(task_id: str):
     if task.get("kind") == "Work Request" or task.get("intake_state"):
         return error_response("INTAKE_NOT_MAINTENANCE", "Work requests cannot be completed", status=409)
 
+    source_request = work_request_for_task(task_id)
+
     # Frequency defines recurrence; warning and critical days define alert windows.
     warning_days = int(task.get("warning_days") or 0)
     next_due = next_calendar_due(
@@ -1542,6 +1552,13 @@ def complete_task(task_id: str):
                 "Task or meter changed before completion; reload and confirm the current reading.",
                 status=409,
             )
+        if source_request is not None:
+            try:
+                pm_db.execute_script(close_work_request_statements(
+                    task_id, str(source_request["id"]), getattr(g, "operator_identity", None)
+                ))
+            except RuntimeError as exc:
+                return error_response("DB_ERROR", str(exc), status=500)
     else:
         statements: list[tuple] = [
             (
@@ -1574,6 +1591,10 @@ def complete_task(task_id: str):
                 (completed_at, next_due, note, task_id),
             )
         )
+        if source_request is not None:
+            statements.extend(close_work_request_statements(
+                task_id, str(source_request["id"]), getattr(g, "operator_identity", None)
+            ))
 
         try:
             pm_db.execute_script(statements)
@@ -1585,12 +1606,13 @@ def complete_task(task_id: str):
         SELECT
             {TASK_COLUMNS}
         FROM propertymanager.maintenance_tasks
-        WHERE id = %s AND is_active = true
+        WHERE id = %s
         """,
         (task_id,),
     )
     if updated is None:
         return jsonify({"error": "Task not found"}), 404
+    # A completed work-request task comes back with is_active false, so clients drop it from lists.
     return jsonify(enrich_tasks([updated])[0])
 
 

@@ -254,7 +254,7 @@ class TaskCompletionTests(unittest.TestCase):
         }
 
         with mock.patch.object(
-            self.api.pm_db, "execute_one_json", side_effect=[task, updated]
+            self.api.pm_db, "execute_one_json", side_effect=[task, None, updated]
         ), mock.patch.object(
             self.api.ms, "complete_task_meter", return_value=meter_result
         ), mock.patch.object(

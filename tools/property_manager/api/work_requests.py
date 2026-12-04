@@ -1,9 +1,11 @@
-"""Isolated PropertyManager work-request intake routes.
+"""PropertyManager work-request intake routes.
 
-Work requests are deliberately not exposed through the maintenance-task routes:
-they cannot become due work, completions, meter readings, inventory movements,
-Calendar events, purchases, or Finance entries until an explicit human review
-creates a separate scheduled task.
+Saving a work request acts on it at once: the same write creates a one-time
+maintenance task on the request's asset, due on the requested date, and links
+the request to it (intake_state 'converted'). There is no review step.
+Completing that task retires it and closes the request.
+The request row itself stays out of the maintenance-task routes: it is the
+intake record, not work to complete.
 """
 
 from __future__ import annotations
@@ -13,16 +15,17 @@ import hashlib
 import math
 import os
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from flask import Flask, g, jsonify, request
+from flask import Flask, jsonify, request
 
 import db as pm_db
 from assets_api import reject_if_pseudo_asset
-from auth import auth_required, review_required, server_submitter_identity
+from auth import auth_required, server_submitter_identity
 from errors import error_response, validation_error
+from task_schedule import due_at_for_date, ranch_today
 
 MAX_DESCRIPTION_CHARS = 12_000
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
@@ -96,12 +99,89 @@ def _request_row(request_id: str) -> dict | None:
         """
         SELECT id, area, item, task_description, asset_id, category_name, priority,
                intake_state, submitted_by, submitted_at, triaged_by, triaged_at,
-               triage_reason, converted_task_id, intake_idempotency_key
+               triage_reason, converted_task_id, intake_idempotency_key, next_due
         FROM propertymanager.maintenance_tasks
         WHERE id = %s AND kind = 'Work Request' AND is_active = true
         """,
         (request_id,),
     )
+
+
+MAX_DUE_DAYS_AHEAD = 366
+DEFAULT_TASK_DUE_DAYS = 30
+WORK_REQUEST_TASK_FREQUENCY = "One time"
+WORK_REQUEST_WARNING_DAYS = 7
+WORK_REQUEST_CRITICAL_DAYS = 14
+TASK_TITLE_CHARS = 72
+
+
+def _work_request_task_title(description: str, request_id: str) -> str:
+    """First line of the report plus the request number: tasks need a unique (area, item)."""
+    suffix = f" (WR {request_id.replace('-', '')[:6].upper()})"
+    first_line = description.strip().splitlines()[0].strip() if description.strip() else "Work request"
+    room = TASK_TITLE_CHARS - len(suffix)
+    if len(first_line) > room:
+        first_line = first_line[: room - 1].rstrip() + "…"
+    return first_line + suffix
+
+
+def work_request_for_task(task_id: str) -> dict | None:
+    """The work request a task was created from, if any."""
+    return pm_db.execute_one_json(
+        """SELECT id, intake_state FROM propertymanager.maintenance_tasks
+           WHERE converted_task_id = %s AND kind = 'Work Request'""",
+        (task_id,),
+    )
+
+
+def close_work_request_statements(task_id: str, request_id: str, actor: str | None) -> list[tuple]:
+    """A work-request task is done once: completing it retires the task and closes the request."""
+    return [
+        (
+            "UPDATE propertymanager.maintenance_tasks SET is_active = false, updated_at = now() WHERE id = %s",
+            (task_id,),
+        ),
+        (
+            """UPDATE propertymanager.maintenance_tasks SET intake_state = 'closed', updated_at = now()
+               WHERE id = %s AND kind = 'Work Request' AND intake_state = 'converted'""",
+            (request_id,),
+        ),
+        (
+            """INSERT INTO propertymanager.maintenance_task_intake_events
+                   (id, task_id, from_state, to_state, actor, reason)
+               VALUES (%s, %s, 'converted', 'closed', %s, 'task completed')""",
+            (str(uuid4()), request_id, actor or "propertymanager"),
+        ),
+    ]
+
+
+def _parse_due_date(raw: object, now: datetime) -> date | None:
+    """Optional requested due date as a ranch civil date (YYYY-MM-DD), today through a year ahead."""
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("due_date must be a YYYY-MM-DD string")
+    try:
+        due = date.fromisoformat(raw.strip())
+    except ValueError as exc:
+        raise ValueError("due_date must be a YYYY-MM-DD string") from exc
+    today = ranch_today(now)
+    if due < today:
+        raise ValueError("due_date cannot be in the past")
+    if due > today + timedelta(days=MAX_DUE_DAYS_AHEAD):
+        raise ValueError("due_date must be within one year")
+    return due
+
+
+def _requested_due_date(row: dict) -> str | None:
+    """Requests without a due date store next_due equal to submitted_at; only a picked date differs."""
+    next_due, submitted_at = row.get("next_due"), row.get("submitted_at")
+    if next_due is None or submitted_at is None:
+        return None
+    due_at = datetime.fromisoformat(str(next_due))
+    if due_at == datetime.fromisoformat(str(submitted_at)):
+        return None
+    return ranch_today(due_at if due_at.tzinfo else due_at.replace(tzinfo=timezone.utc)).isoformat()
 
 
 def _public_request(row: dict, *, replay: bool = False) -> dict:
@@ -114,8 +194,8 @@ def _public_request(row: dict, *, replay: bool = False) -> dict:
         "intake_state": row.get("intake_state"),
         "submitted_at": row.get("submitted_at"),
         "submitted_by": row.get("submitted_by"),
-        "triaged_at": row.get("triaged_at"),
         "converted_task_id": row.get("converted_task_id"),
+        "due_date": _requested_due_date(row),
     }
     if replay:
         result["idempotent_replay"] = True
@@ -390,7 +470,7 @@ def register_work_request_routes(app: Flask) -> None:
         submitter = server_submitter_identity()
         existing = pm_db.execute_one_json(
             """SELECT id, area, item, task_description, asset_id, intake_state, submitted_by, submitted_at,
-                      triaged_at, converted_task_id FROM propertymanager.maintenance_tasks
+                      triaged_at, converted_task_id, next_due FROM propertymanager.maintenance_tasks
                WHERE kind = 'Work Request' AND submitted_by = %s AND intake_idempotency_key = %s""",
             (submitter, idempotency_key),
         )
@@ -409,6 +489,11 @@ def register_work_request_routes(app: Flask) -> None:
         if (pseudo_err := reject_if_pseudo_asset(asset_id)) is not None:
             return pseudo_err
         area = str(payload.get("area") or "").strip()
+        now = datetime.now(timezone.utc)
+        try:
+            requested_due = _parse_due_date(payload.get("due_date"), now)
+        except ValueError as exc:
+            return validation_error(str(exc), field="due_date")
         try:
             materials = _normalize_materials(payload.get("materials"))
         except ValueError as exc:
@@ -436,7 +521,11 @@ def register_work_request_routes(app: Flask) -> None:
             if operation is None:
                 return error_response("ATTACHMENT_UNAVAILABLE", "An attachment is unavailable", status=409)
         request_id = str(uuid4())
-        now = datetime.now(timezone.utc)
+        task_id = str(uuid4())
+        next_due = due_at_for_date(requested_due) if requested_due else now
+        # The request becomes a one-time task at once, due on the picked date (30 days for older clients).
+        task_due = next_due if requested_due else now + timedelta(days=DEFAULT_TASK_DUE_DAYS)
+        task_title = _work_request_task_title(description, request_id)
         attachment_values, attachment_params = _attachment_values_cte(attachment_ids)
         statements = [
             "requested_attachments(id) AS (" + attachment_values + ")",
@@ -449,31 +538,46 @@ def register_work_request_routes(app: Flask) -> None:
             "attachment_guard AS ("
             "SELECT 1 AS ok FROM locked_attachments HAVING count(*) = %s"
             ")",
+            "created_task AS ("
+            "INSERT INTO propertymanager.maintenance_tasks "
+            "(id, area, item, category_name, priority, frequency, task_description, warning_days, critical_days, "
+            "last_done, next_due, is_active, kind, asset_id, schedule_kind, origin, completion_history, tools_required) "
+            "SELECT %s, %s, %s, 'House', 'Medium', %s, %s, %s, %s, %s, %s, true, 'Scheduled', "
+            "%s, 'calendar', 'owner', '[]'::jsonb, '[]'::jsonb "
+            "FROM attachment_guard RETURNING id"
+            ")",
             "created_request AS ("
             "INSERT INTO propertymanager.maintenance_tasks "
             "(id, area, item, category_name, priority, frequency, task_description, warning_days, critical_days, "
             "last_done, next_due, is_active, kind, asset_id, intake_state, submitted_by, submitted_at, "
-            "intake_idempotency_key, schedule_kind, completion_history, tools_required) "
+            "intake_idempotency_key, converted_task_id, schedule_kind, completion_history, tools_required) "
             "SELECT %s, %s, %s, 'House', 'Medium', 'As Needed', %s, 0, 0, %s, %s, true, "
-            "'Work Request', %s, 'submitted', %s, %s, %s, 'calendar', '[]'::jsonb, '[]'::jsonb "
-            "FROM attachment_guard RETURNING id"
+            "'Work Request', %s, 'converted', %s, %s, %s, t.id, 'calendar', '[]'::jsonb, '[]'::jsonb "
+            "FROM created_task t RETURNING id"
             ")",
             "intake_event AS ("
             "INSERT INTO propertymanager.maintenance_task_intake_events (id, task_id, from_state, to_state, actor, reason) "
             "SELECT %s, id, NULL, 'submitted', %s, 'submitted from mobile intake' FROM created_request"
             ")",
+            "conversion_event AS ("
+            "INSERT INTO propertymanager.maintenance_task_intake_events (id, task_id, from_state, to_state, actor, reason) "
+            "SELECT %s, id, 'submitted', 'converted', %s, 'task created at submission' FROM created_request"
+            ")",
         ]
         params: list[object] = [
-            *attachment_params, submitter, len(attachment_ids), request_id, area or "Unassigned",
-            f"Work request {request_id}", description,
-            now, now, asset_id, submitter, now, idempotency_key, str(uuid4()), submitter,
+            *attachment_params, submitter, len(attachment_ids),
+            task_id, area or "Unassigned", task_title, WORK_REQUEST_TASK_FREQUENCY, description,
+            WORK_REQUEST_WARNING_DAYS, WORK_REQUEST_CRITICAL_DAYS, now, task_due, asset_id,
+            request_id, area or "Unassigned", f"Work request {request_id}", description,
+            now, next_due, asset_id, submitter, now, idempotency_key,
+            str(uuid4()), submitter, str(uuid4()), submitter,
         ]
         for position, material in enumerate(materials):
             statements.append(
                 f"draft_material_{position} AS ("
                 "INSERT INTO propertymanager.maintenance_task_parts "
                 "(id, task_id, name, quantity, unit, notes, sort_order, provenance, created_at, updated_at) "
-                "SELECT %s, id, %s, %s, %s, %s, %s, 'request_draft', now(), now() FROM created_request"
+                "SELECT %s, id, %s, %s, %s, %s, %s, 'request_draft', now(), now() FROM created_task"
                 ")"
             )
             params.extend([
@@ -489,7 +593,7 @@ def register_work_request_routes(app: Flask) -> None:
             "INSERT INTO propertymanager.maintenance_task_photos "
             "(id, task_id, file_name, storage_path, content_type, byte_size, sha256, sanitized_at) "
             "SELECT a.id, r.id, '', a.storage_path, a.content_type, a.byte_size, a.sha256, now() "
-            "FROM created_request r JOIN locked_attachments a ON true JOIN attached_operations u ON u.id = a.id"
+            "FROM created_task r JOIN locked_attachments a ON true JOIN attached_operations u ON u.id = a.id"
             ")",
         ])
         try:
@@ -500,7 +604,7 @@ def register_work_request_routes(app: Flask) -> None:
         except Exception:
             existing = pm_db.execute_one_json(
                 """SELECT id, area, item, task_description, asset_id, intake_state, submitted_by, submitted_at,
-                          triaged_at, converted_task_id FROM propertymanager.maintenance_tasks
+                          triaged_at, converted_task_id, next_due FROM propertymanager.maintenance_tasks
                    WHERE kind = 'Work Request' AND submitted_by = %s AND intake_idempotency_key = %s""",
                 (submitter, idempotency_key),
             )
@@ -510,7 +614,9 @@ def register_work_request_routes(app: Flask) -> None:
         if created is None:
             return error_response("ATTACHMENT_UNAVAILABLE", "An attachment is unavailable", status=409)
         created_row = _request_row(request_id)
-        return jsonify(_public_request(created_row or {"id": request_id, "intake_state": "submitted"})), 201
+        fallback = {"id": request_id, "intake_state": "converted", "converted_task_id": task_id,
+                    "submitted_at": now.isoformat(), "next_due": next_due.isoformat()}
+        return jsonify(_public_request(created_row or fallback)), 201
 
     @app.get("/v1/work-requests/<request_id>")
     @auth_required()
@@ -519,85 +625,3 @@ def register_work_request_routes(app: Flask) -> None:
         if row is None:
             return error_response("NOT_FOUND", "Work request not found", status=404)
         return jsonify(_public_request(row))
-
-    @app.post("/v1/work-requests/<request_id>/triage")
-    @review_required()
-    def triage_work_request(request_id: str):
-        payload = request.get_json(silent=True)
-        if not isinstance(payload, dict):
-            return validation_error("JSON object body required")
-        row = _request_row(request_id)
-        if row is None:
-            return error_response("NOT_FOUND", "Work request not found", status=404)
-        if row.get("intake_state") != "submitted":
-            return error_response("INVALID_INTAKE_STATE", "Only submitted requests can be triaged", status=409)
-        area = str(payload.get("area") or row.get("area") or "").strip()
-        asset_id = str(payload.get("asset_id") or row.get("asset_id") or "").strip()
-        category = str(payload.get("category_name") or "").strip()
-        priority = str(payload.get("priority") or "").strip()
-        reason = str(payload.get("reason") or "").strip()
-        if not all((area, asset_id, category, priority, reason)):
-            return validation_error("area, asset_id, category_name, priority, and reason are required")
-        try:
-            asset_id = _normalize_uuid(asset_id, field="asset_id")
-        except ValueError as exc:
-            return validation_error(str(exc), field="asset_id")
-        if (pseudo_err := reject_if_pseudo_asset(asset_id)) is not None:
-            return pseudo_err
-        triaged = pm_db.execute_top_level_one_json(
-            """WITH triaged_request AS (
-                   UPDATE propertymanager.maintenance_tasks
-                   SET area = %s, asset_id = %s, category_name = %s, priority = %s,
-                       intake_state = 'triaged', triaged_by = %s, triaged_at = now(), triage_reason = %s, updated_at = now()
-                   WHERE id = %s AND kind = 'Work Request' AND intake_state = 'submitted'
-                   RETURNING id
-               ), intake_event AS (
-                   INSERT INTO propertymanager.maintenance_task_intake_events
-                       (id, task_id, from_state, to_state, actor, reason)
-                   SELECT %s, id, 'submitted', 'triaged', %s, %s FROM triaged_request
-               )
-               SELECT row_to_json(triaged_request) FROM triaged_request""",
-            (area, asset_id, category, priority, g.operator_identity, reason, request_id,
-             str(uuid4()), g.operator_identity, reason),
-        )
-        if triaged is None:
-            return error_response("INVALID_INTAKE_STATE", "Only submitted requests can be triaged", status=409)
-        return jsonify(_public_request(_request_row(request_id) or row))
-
-    @app.post("/v1/work-requests/<request_id>/convert")
-    @review_required()
-    def convert_work_request(request_id: str):
-        maintenance_id = str(uuid4())
-        converted = pm_db.execute_top_level_one_json(
-            """WITH claimed_request AS (
-                   UPDATE propertymanager.maintenance_tasks
-                   SET intake_state = 'converted', converted_task_id = %s, updated_at = now()
-                   WHERE id = %s AND kind = 'Work Request' AND intake_state = 'triaged'
-                   RETURNING area, task_description, category_name, priority, asset_id, id
-               ), scheduled_task AS (
-                   INSERT INTO propertymanager.maintenance_tasks
-                       (id, area, item, category_name, priority, frequency, task_description,
-                        warning_days, critical_days, last_done, next_due, is_active, kind,
-                        asset_id, schedule_kind, origin, completion_history, tools_required)
-                   SELECT %s, area, 'Work request: ' || left(coalesce(task_description, ''), 72)
-                          || ' [' || id::text || ']',
-                          category_name, priority, 'As Needed', task_description,
-                          30, 45, now(), now() + interval '30 days', true, 'Scheduled',
-                          asset_id, 'calendar', 'owner', '[]'::jsonb, '[]'::jsonb
-                   FROM claimed_request RETURNING id
-               ), intake_event AS (
-                   INSERT INTO propertymanager.maintenance_task_intake_events (id, task_id, from_state, to_state, actor, reason)
-                   SELECT %s, id, 'triaged', 'converted', %s, 'explicit maintenance conversion' FROM claimed_request
-               )
-               SELECT row_to_json(scheduled_task) FROM scheduled_task""",
-            (maintenance_id, request_id, maintenance_id, str(uuid4()), g.operator_identity),
-        )
-        if converted is None:
-            row = _request_row(request_id)
-            if row is None:
-                return error_response("NOT_FOUND", "Work request not found", status=404)
-            return error_response("INVALID_INTAKE_STATE", "Only triaged requests can be converted", status=409)
-        return jsonify({
-            "request": _public_request(_request_row(request_id) or {"id": request_id, "intake_state": "converted"}),
-            "maintenance_task_id": maintenance_id,
-        })

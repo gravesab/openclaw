@@ -10,6 +10,7 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import urlparse
 
 from fastapi import HTTPException
 
@@ -152,6 +153,18 @@ class QuarantineLookupTests(unittest.TestCase):
         payload = json.dumps({"quarantined": False}).encode()
         with patch("tools.ai_intelligence.mcp_boundary.urlopen", return_value=_Response(payload)):
             self.assertFalse(_service_quarantined("ai_intelligence_mcp"))
+
+    def test_ipv6_loopback_lookup_uses_a_bracketed_url(self):
+        # Regression: http://::1:8001/... is invalid, and the failure read as quarantined.
+        os.environ["RANCH_SENTINEL_URL"] = "http://[::1]:8001/sense"
+        payload = json.dumps({"quarantined": False}).encode()
+        with patch(
+            "tools.ai_intelligence.mcp_boundary.urlopen", return_value=_Response(payload)
+        ) as opened:
+            self.assertFalse(_service_quarantined("ai_intelligence_mcp"))
+        url = opened.call_args.args[0]
+        self.assertEqual(url, "http://[::1]:8001/quarantine/ai_intelligence_mcp")
+        self.assertEqual((urlparse(url).hostname, urlparse(url).port), ("::1", 8001))
 
 
 class SentinelCallerHeaderTests(unittest.TestCase):

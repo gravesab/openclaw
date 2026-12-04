@@ -1,0 +1,1215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Jarvis · 3D AI Layer Visualizer — Safari Fixed</title>
+<style>
+  :root{color-scheme:dark;--bg:#0b1220;--panel:rgba(15,23,42,.86);--line:rgba(148,163,184,.22);--text:#e2e8f0;--dim:#94a3b8;--cyan:#22d3ee;--magenta:#f0abfc;--white:#f8fafc;--amber:#fbbf24;--green:#34d399;--mono:ui-monospace,SF Mono,Menlo,Consolas,monospace}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:-apple-system,SF Pro Text,system-ui,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+  #c{position:fixed;inset:0;display:block;width:100%;height:100%}
+  .hud{position:fixed;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:12px 14px}
+  .hud h2{margin:0 0 8px;font-size:10px;letter-spacing:2px;color:var(--dim);font-weight:700}
+  .hud h3{margin:10px 0 6px;font-size:10px;letter-spacing:1.6px;color:#cbd5e1;font-weight:800}
+  .topbar{top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:8px 16px;white-space:nowrap;max-width:96vw;flex-wrap:wrap;justify-content:center}
+  .topbar .title{font-weight:800;letter-spacing:2px;color:var(--cyan);font-size:13px}
+  .topbar .caption{font-size:11px;color:var(--dim)}
+  .envbadge{font-size:10px;font-weight:800;letter-spacing:1px;padding:3px 10px;border-radius:20px;border:1px solid var(--line)}
+  .envbadge.dev{color:var(--green);border-color:rgba(52,211,153,.6)}
+  .envbadge.prod{color:var(--amber);border-color:rgba(251,191,36,.6)}
+  .glowdot{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
+  .left{top:70px;left:12px;width:248px;max-height:calc(100vh - 90px);overflow-y:auto;-webkit-overflow-scrolling:touch}
+  .left button.sim{display:block;width:100%;margin:0 0 5px;text-align:left;background:rgba(34,211,238,.08);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12px;cursor:pointer;-webkit-appearance:none}
+  .left button.sim:hover{border-color:var(--cyan)}
+  .left button.sim.running{border-color:var(--cyan);color:var(--cyan);box-shadow:0 0 10px rgba(34,211,238,.2)}
+  .promptrow{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 4px;align-items:center}
+  .promptrow input{flex:1 1 100%;min-width:0;background:#0f172a;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:12px}
+  .promptrow button{background:var(--cyan);color:#06202a;border:0;border-radius:8px;padding:7px 12px;font-weight:700;cursor:pointer}
+  .promptrow .speaktoggle{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--dim);white-space:nowrap}
+  #voiceViz{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);width:min(640px,68vw);height:min(320px,42vh);z-index:1;pointer-events:none;display:flex;align-items:center;justify-content:center}
+  #voiceViz .circuit{position:absolute;inset:10%;border-radius:50%;opacity:0;background:radial-gradient(circle,rgba(52,211,153,.28),rgba(34,211,238,.06) 46%,transparent 72%),repeating-linear-gradient(90deg,transparent 0 22px,rgba(52,211,153,.2) 22px 23px),repeating-linear-gradient(0deg,transparent 0 22px,rgba(34,211,238,.16) 22px 23px)}
+  #voiceViz.listening .circuit,#voiceViz.speaking .circuit{opacity:1;animation:voiceGlow 2.8s ease-in-out infinite}
+  #voiceViz .voice-label{position:relative;font-size:12px;letter-spacing:.42em;font-weight:800;color:var(--green);opacity:0;transition:opacity .2s linear}
+  #voiceViz.listening .voice-label,#voiceViz.speaking .voice-label{opacity:1}
+  @keyframes voiceGlow{0%,100%{opacity:.4;transform:scale(1)}50%{opacity:.85;transform:scale(1.04)}}
+  @media (prefers-reduced-motion: reduce){
+    #voiceViz.listening .circuit,#voiceViz.speaking .circuit{animation:none;opacity:0;filter:none}
+    #voiceViz .voice-label{transition:opacity .2s linear}
+    #voiceViz.listening .voice-label,#voiceViz.speaking .voice-label{opacity:1}
+  }
+  .toggles{display:grid;gap:4px;margin-top:8px}
+  .toggles label{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--dim);cursor:pointer}
+  .legend{margin-top:10px;font-size:10px;color:var(--dim);display:grid;gap:3px}
+  .legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px}
+  .right{top:70px;right:12px;width:320px;max-height:calc(100vh - 90px);display:flex;flex-direction:column}
+  .tracelog{overflow-y:auto;font-family:var(--mono);font-size:11px;line-height:1.55;min-height:120px;max-height:42vh}
+  .tracelog .t{color:var(--dim)}
+  .tracelog .apple{color:var(--white)} .tracelog .local{color:var(--cyan)} .tracelog .cloud{color:var(--magenta)} .tracelog .mcp{color:#a78bfa} .tracelog .router{color:var(--amber)} .tracelog .sys{color:var(--amber)}
+  .bottom{left:50%;transform:translateX(-50%);bottom:12px;width:min(860px,92vw)}
+  .bottom .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 18px;font-size:11px}
+  .bottom .k{color:var(--dim)}
+  .bottom .prompt{margin-top:6px;font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  button.livebtn{width:100%;margin:2px 0 8px;padding:9px;border-radius:8px;border:1px solid var(--line);font-weight:800;letter-spacing:1px;font-size:11px;cursor:pointer;background:rgba(148,163,184,.1);color:var(--dim);-webkit-appearance:none}
+  button.livebtn.on{background:rgba(34,211,238,.16);color:var(--cyan);border-color:var(--cyan);box-shadow:0 0 16px rgba(34,211,238,.25)}
+  .status{font-size:11px;line-height:1.7;color:var(--dim)}
+  .status .ok{color:var(--green)} .status .warn{color:var(--amber)}
+  .livepanel{font-family:var(--mono);font-size:10px;background:#0f172a;border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:10px;line-height:1.6}
+  .livepanel .k{color:var(--dim)}
+  .endpoints{margin-top:8px;font-family:var(--mono);font-size:9px;line-height:1.5;color:var(--dim);white-space:pre-line}
+  @media (max-width:900px){.left{width:200px}.right{width:260px}.topbar .caption{display:none}}
+</style>
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script src="/OrbitControls.js"></script>
+<script>
+if (typeof THREE !== "undefined" && typeof THREE.OrbitControls !== "function") {
+// Local UMD orbit control. three@0.160.0 does not publish examples/js/controls/OrbitControls.js.
+(function (root) {
+  var THREE = root && root.THREE;
+  if (!THREE || typeof THREE.Vector3 !== "function") return;
+
+  var ROTATE = 0;
+  var PAN = 1;
+  var NONE = -1;
+
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
+  function OrbitControls(camera, domElement) {
+    this.camera = camera;
+    this.domElement = domElement || null;
+    this.target = new THREE.Vector3(0, 0, 0);
+    this.enableDamping = false;
+    this.dampingFactor = 0.05;
+    this.minDistance = 0;
+    this.maxDistance = Infinity;
+    this.enablePan = true;
+    this.enableZoom = true;
+    this.enableRotate = true;
+    this.rotateSpeed = 1;
+
+    var spherical = { theta: 0, phi: Math.PI / 2, radius: 1 };
+    var rotateDelta = { theta: 0, phi: 0 };
+    var panOffset = { x: 0, y: 0, z: 0 };
+    var zoomAccum = 0;
+    var state = NONE;
+    var pointers = {};
+    var sawPointer = false;
+    var self = this;
+
+    function offsetFromCamera() {
+      return {
+        x: camera.position.x - self.target.x,
+        y: camera.position.y - self.target.y,
+        z: camera.position.z - self.target.z,
+      };
+    }
+
+    function readSpherical() {
+      var offset = offsetFromCamera();
+      var radius = Math.hypot(offset.x, offset.y, offset.z) || 1;
+      spherical.radius = radius;
+      spherical.phi = Math.acos(clamp(offset.y / radius, -1, 1));
+      spherical.theta = Math.atan2(offset.x, offset.z);
+    }
+
+    function elementSize() {
+      var el = self.domElement;
+      var width = 800;
+      var height = 600;
+      if (!el) return { width: width, height: height };
+      if (el.clientWidth) width = el.clientWidth;
+      if (el.clientHeight) height = el.clientHeight;
+      if (typeof el.getBoundingClientRect === "function") {
+        var rect = el.getBoundingClientRect();
+        if (rect.width) width = rect.width;
+        if (rect.height) height = rect.height;
+      }
+      return { width: width, height: height };
+    }
+
+    function rotateBy(dx, dy) {
+      if (!self.enableRotate) return;
+      var size = elementSize();
+      rotateDelta.theta -= (2 * Math.PI * dx / size.width) * self.rotateSpeed;
+      rotateDelta.phi -= (2 * Math.PI * dy / size.height) * self.rotateSpeed;
+    }
+
+    function panBy(dx, dy) {
+      if (!self.enablePan) return;
+      var offset = offsetFromCamera();
+      var len = Math.hypot(offset.x, offset.y, offset.z) || 1;
+      var rx = -offset.z;
+      var ry = 0;
+      var rz = offset.x;
+      var rlen = Math.hypot(rx, ry, rz);
+      if (rlen < 1e-6) {
+        rx = 1;
+        ry = 0;
+        rz = 0;
+      } else {
+        rx /= rlen;
+        ry /= rlen;
+        rz /= rlen;
+      }
+      var ux = ry * offset.z - rz * offset.y;
+      var uy = rz * offset.x - rx * offset.z;
+      var uz = rx * offset.y - ry * offset.x;
+      var ulen = Math.hypot(ux, uy, uz) || 1;
+      ux /= ulen;
+      uy /= ulen;
+      uz /= ulen;
+      var floor = self.minDistance > 0 ? self.minDistance : 1;
+      var factor = Math.max(len, floor) * 0.002;
+      panOffset.x += (-dx * rx + dy * ux) * factor;
+      panOffset.y += (-dx * ry + dy * uy) * factor;
+      panOffset.z += (-dx * rz + dy * uz) * factor;
+    }
+
+    function zoomBy(deltaY) {
+      if (!self.enableZoom || !deltaY) return;
+      zoomAccum += deltaY;
+    }
+
+    function pointerIdOf(event) {
+      return !event || event.pointerId == null ? 1 : event.pointerId;
+    }
+
+    function beginDrag(event) {
+      if (!event) return;
+      var button = event.button || 0;
+      var pan = button === 2 || event.shiftKey === true;
+      var rotate = button === 0 && event.shiftKey !== true;
+      if (!pan && !rotate) return;
+      state = pan ? PAN : ROTATE;
+      pointers[pointerIdOf(event)] = { x: event.clientX || 0, y: event.clientY || 0 };
+      if (self.domElement && typeof self.domElement.setPointerCapture === "function" && event.pointerId != null) {
+        try { self.domElement.setPointerCapture(event.pointerId); } catch (err) { /* already captured */ }
+      }
+    }
+
+    function onPointerDown(event) {
+      if (!event) return;
+      sawPointer = true;
+      beginDrag(event);
+    }
+
+    function onPointerMove(event) {
+      if (state === NONE || !event) return;
+      var id = pointerIdOf(event);
+      var prev = pointers[id];
+      if (!prev) return;
+      var x = event.clientX || 0;
+      var y = event.clientY || 0;
+      var dx = x - prev.x;
+      var dy = y - prev.y;
+      prev.x = x;
+      prev.y = y;
+      if (state === PAN) panBy(dx, dy);
+      else rotateBy(dx, dy);
+    }
+
+    function onPointerUp(event) {
+      delete pointers[pointerIdOf(event)];
+      state = NONE;
+      if (self.domElement && typeof self.domElement.releasePointerCapture === "function" && event && event.pointerId != null) {
+        try { self.domElement.releasePointerCapture(event.pointerId); } catch (err) { /* not captured */ }
+      }
+    }
+
+    function onMouseDown(event) {
+      if (sawPointer) return;
+      beginDrag(event);
+    }
+
+    function onMouseMove(event) {
+      if (sawPointer) return;
+      onPointerMove(event);
+    }
+
+    function onMouseUp(event) {
+      if (sawPointer) return;
+      onPointerUp(event);
+    }
+
+    function onWheel(event) {
+      if (event && typeof event.preventDefault === "function") event.preventDefault();
+      zoomBy(event ? event.deltaY || 0 : 0);
+    }
+
+    function onContextMenu(event) {
+      if (event && typeof event.preventDefault === "function") event.preventDefault();
+    }
+
+    if (domElement && typeof domElement.addEventListener === "function") {
+      domElement.addEventListener("pointerdown", onPointerDown);
+      domElement.addEventListener("pointermove", onPointerMove);
+      domElement.addEventListener("pointerup", onPointerUp);
+      domElement.addEventListener("pointercancel", onPointerUp);
+      domElement.addEventListener("mousedown", onMouseDown);
+      domElement.addEventListener("mousemove", onMouseMove);
+      domElement.addEventListener("mouseup", onMouseUp);
+      domElement.addEventListener("contextmenu", onContextMenu);
+      try {
+        domElement.addEventListener("wheel", onWheel, { passive: false });
+      } catch (err) {
+        domElement.addEventListener("wheel", onWheel);
+      }
+      if (domElement.style) domElement.style.touchAction = "none";
+    }
+
+    readSpherical();
+
+    this.update = function () {
+      var damp = self.enableDamping ? self.dampingFactor : 1;
+      if (!(damp > 0)) damp = 1;
+      if (damp > 1) damp = 1;
+      spherical.theta += rotateDelta.theta * damp;
+      spherical.phi += rotateDelta.phi * damp;
+      if (self.enableDamping) {
+        rotateDelta.theta *= (1 - damp);
+        rotateDelta.phi *= (1 - damp);
+      } else {
+        rotateDelta.theta = 0;
+        rotateDelta.phi = 0;
+      }
+      var zoomApplied = self.enableDamping ? zoomAccum * damp : zoomAccum;
+      spherical.radius *= Math.exp(zoomApplied * 0.0015);
+      zoomAccum = self.enableDamping ? zoomAccum - zoomApplied : 0;
+      var minD = self.minDistance > 0 ? self.minDistance : 0.01;
+      var maxD = self.maxDistance > minD ? self.maxDistance : Infinity;
+      if (spherical.radius < minD) spherical.radius = minD;
+      if (spherical.radius > maxD) spherical.radius = maxD;
+      if (spherical.phi < 0.01) spherical.phi = 0.01;
+      if (spherical.phi > Math.PI - 0.01) spherical.phi = Math.PI - 0.01;
+      self.target.x += panOffset.x * damp;
+      self.target.y += panOffset.y * damp;
+      self.target.z += panOffset.z * damp;
+      if (self.enableDamping) {
+        panOffset.x *= (1 - damp);
+        panOffset.y *= (1 - damp);
+        panOffset.z *= (1 - damp);
+      } else {
+        panOffset.x = 0;
+        panOffset.y = 0;
+        panOffset.z = 0;
+      }
+      var sinPhi = Math.sin(spherical.phi);
+      camera.position.set(
+        self.target.x + spherical.radius * sinPhi * Math.sin(spherical.theta),
+        self.target.y + spherical.radius * Math.cos(spherical.phi),
+        self.target.z + spherical.radius * sinPhi * Math.cos(spherical.theta)
+      );
+      if (typeof camera.lookAt === "function") camera.lookAt(self.target);
+    };
+  }
+
+  THREE.OrbitControls = OrbitControls;
+})(typeof window !== "undefined" ? window : globalThis);
+
+}
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="voiceViz" class="idle" data-state="idle" aria-hidden="true"><div class="circuit"></div><div class="voice-label" id="voiceLabel"></div></div>
+<div class="hud topbar" id="topbar">
+  <span class="title">JARVIS · AI STACK + MCP</span>
+  <span class="caption">3D ROTATABLE · Safari FIXED</span>
+  <span class="caption" id="cap2">OpenClaw Ranch OS — Property · Finance · Livestock — LIVE</span>
+  <span class="envbadge dev" id="envbadge">DEV</span>
+  <span class="caption" id="envcap">DEV fixture · sample herd · read only</span>
+  <span class="glowdot" id="glow"></span>
+</div>
+
+<div class="hud left" id="left">
+  <h2>MODE · T1 ISOLATION — TUNNEL READY</h2>
+  <div class="status" id="modeStatus">
+    <div>Signal path · dev→dev (no cross-env)</div>
+    <div id="liveStatus">Live: off (sim drives LEDs)</div>
+  </div>
+  <button class="livebtn" id="liveBtn">○ SIM — Click for LIVE</button>
+  <div style="display:flex;gap:6px;margin-bottom:8px">
+    <button class="sim" id="btnDev" style="flex:1;text-align:center">DEV</button>
+    <button class="sim" id="btnProd" style="flex:1;text-align:center">PROD</button>
+  </div>
+  <h2>STATUS</h2>
+  <div class="status" id="statusBox">
+    <div id="hostLine">Host · —</div>
+    <div id="envLine">Env · dev</div>
+    <div>Isolation · <span class="ok" id="isoLine">dev→dev</span></div>
+    <div>3D · drag rotate · scroll zoom · shift+drag pan</div>
+    <div id="tunnelInfo" style="font-size:9px;color:var(--dim);margin-top:4px">Tunnels: 18080→DEV 18081→PROD</div>
+    <div id="liveErr" class="warn" style="display:none"></div>
+  </div>
+
+  <h2>RUN SIMULATION — BY RANCH PRODUCT</h2>
+  <div id="simButtons"></div>
+
+  <div class="promptrow">
+    <input id="customInput" placeholder="Custom prompt…" aria-label="Custom prompt">
+    <button type="button" id="listenBtn" aria-pressed="false">Listen</button>
+    <label class="speaktoggle"><input id="speakToggle" type="checkbox" checked> Speak</label>
+    <button type="button" id="customRun">Run</button>
+  </div>
+
+  <h2>LAYERS</h2>
+  <div class="toggles" id="toggles"></div>
+
+  <div class="legend">
+    <h2>LEGEND / ENDPOINTS</h2>
+    <div><i style="background:#f8fafc"></i>Apple (white) · on-device</div>
+    <div><i style="background:#22d3ee"></i>Local (cyan) · Llama 50 t/s</div>
+    <div><i style="background:#a78bfa"></i>MCP (purple) · tools boundary</div>
+    <div><i style="background:#f0abfc"></i>Cloud (magenta) · OpenRouter</div>
+    <div><i style="background:#fbbf24"></i>Thinking</div>
+    <div class="endpoints" id="endpoints"></div>
+  </div>
+</div>
+
+<div class="hud right">
+  <h2 id="traceTitle">LIVE TRACE LOG</h2>
+  <div class="tracelog" id="traceLog"><span style="color:#475569">Run a simulation…</span></div>
+  <div class="livepanel" id="livePanel">
+    <div><span class="k">Selected · </span><span id="selLine">—</span></div>
+    <div><span class="k">Model · </span><span id="modelLine">—</span></div>
+    <div><span class="k">Runtime · </span><span id="runtimeLine">—</span></div>
+    <div><span class="k">VRAM · </span><span id="vramLine">—</span></div>
+    <div><span class="k">t/s · </span><span id="tpsLine">—</span></div>
+    <div><span class="k">LED · </span><span id="ledLine">idle</span></div>
+    <div><span class="k">Tool · </span><span id="toolLine">—</span></div>
+    <div><span class="k">Chunks · </span><span id="chunksLine">—</span></div>
+    <div><span class="k">App · </span><span id="appLine">—</span></div>
+    <div style="margin-top:6px"><span class="k">Ranch OS Flow · </span>App → Apple intent → Router T1 → Llama → MCP tools (file.parse, vector.ingest, tasks.create, finance.categorize, livestock.get) → Vector → App</div>
+    <div style="margin-top:6px"><span class="k">Last prompt · </span><span id="lastPrompt">—</span></div>
+  </div>
+</div>
+
+<div class="hud bottom" id="bottom">
+  <h2 id="detailTitle" style="margin:0 0 6px;font-size:11px;letter-spacing:1px">Llama Layer — local 8B instruct</h2>
+  <div class="grid" id="detailGrid"></div>
+  <div class="prompt" id="bottomPrompt">Last prompt · —</div>
+  <div style="margin-top:4px;font-family:var(--mono);font-size:9px;color:var(--dim)" id="bottomUrls"></div>
+</div>
+
+<script>
+/* JARVIS-SIM-ENGINE-START */
+window.JarvisSim = (function(){
+  var LAYERS = [
+    {id:"app",name:"Property Manager App",sub:"chat surface",color:"#7dd3fc",model:"jarvis-web",runtime:"browser",vram:"-",tps:"-"},
+    {id:"apple",name:"Apple Intelligence",sub:"intent + rewrite",color:"#f8fafc",model:"on-device FM",runtime:"Apple silicon",vram:"shared",tps:"38"},
+    {id:"router",name:"Orchestrator / Router",sub:"local vs cloud",color:"#fbbf24",model:"policy router",runtime:"openclaw",vram:"-",tps:"-"},
+    {id:"llama",name:"Llama Layer",sub:"local 8B instruct",color:"#22d3ee",model:"llama-3.1-8b-instruct",runtime:"llama.cpp",vram:"5.6 GB",tps:"24"},
+    {id:"llamacpp",name:"Llama.cpp Runtime",sub:"Metal / GPU",color:"#34d399",model:"llama.cpp server",runtime:"Metal",vram:"5.6 GB",tps:"-"},
+    {id:"mcp",name:"MCP Boundary",sub:"openclaw plugins",color:"#a78bfa",model:"mcp tools",runtime:"openclaw",vram:"-",tps:"-"},
+    {id:"openrouter",name:"OpenRouter",sub:"cloud fallback",color:"#f0abfc",model:"kimi-k3 / gpt-5",runtime:"cloud API",vram:"-",tps:"41"},
+    {id:"vector",name:"Vector Memory",sub:"embeddings",color:"#a5b4fc",model:"nomic-embed",runtime:"local index",vram:"0.4 GB",tps:"-"}
+  ];
+  var LAYER_IDS = LAYERS.map(function(l){return l.id;});
+  function layerById(id){for(var i=0;i<LAYERS.length;i++) if(LAYERS[i].id===id) return LAYERS[i]; return null;}
+  var ANIMALS = [
+    ["Maple","Maple is a Cattle (Beef, Angus). Status: Active. Tag SA-104"],
+    ["Oak","Oak is a Cattle (Dairy, Hereford). Status: Active. Tag SA-221"],
+    ["Ridge","Ridge is a Cattle (Breeding). Status: Archived."],
+    ["Plains","Plains is a Bison (Beef, American Bison). Status: Active. Tag BZ-09"],
+    ["Willow","Willow is a Goat (Dairy, Boer). Status: Active."],
+    ["Thistle","Thistle is a Sheep (Companion, Dorper). Status: Active. Tag SH-44"],
+    ["Copper","Copper is a Chicken (Layer, Rhode Island Red). Status: Active. Band CH-12"],
+    ["Saddle","Saddle is a Horse (Breeding, Quarter Horse). Status: Active. Brand HS-03"]
+  ];
+  var HERD = "The sample herd has 12 animals. Care reminders: 2 animals need attention this week. Pasture check: Daily observation is current. Records review: Herd details ready.";
+  function answerFor(q){
+    var lowered=String(q||"").toLowerCase();
+    for(var i=0;i<ANIMALS.length;i++) if(lowered.indexOf(ANIMALS[i][0].toLowerCase())>=0) return ANIMALS[i][1];
+    if(["herd","livestock","cattle","animals","how many"].some(function(w){return lowered.indexOf(w)>=0;})) return HERD;
+    return "";
+  }
+  var CLOUD_WORDS=["lease","contract","legal","lawsuit","evict","attorney","clause","dispute","court"];
+  function classify(prompt){
+    var lowered=String(prompt||"").toLowerCase();
+    for(var i=0;i<CLOUD_WORDS.length;i++) if(lowered.indexOf(CLOUD_WORDS[i])>=0) return "cloud";
+    return "local";
+  }
+  var SCENARIOS = {
+    lease:{label:"Lease Summary",group:"PROPERTY MANAGER",prompt:"Summarize the 24-page Riverview lease renewal",intent:"property.lease",force:"cloud"},
+    triage:{label:"Maintenance Triage",group:"PROPERTY MANAGER",prompt:"Well pump pressure low, tenant reports noise",intent:"property.maintenance",force:"local"},
+    rent:{label:"Rent Delinquency",group:"PROPERTY MANAGER",prompt:"Unit 4B rent 12 days late, draft notice",intent:"property.rent",force:"local"},
+    tenant:{label:"Tenant Message",group:"PROPERTY MANAGER",prompt:"Maple the cow broke the fence, notify ranch hand",intent:"property.message",force:"local"},
+    handbook:{label:"Handbook Ingest",group:"PROPERTY MANAGER",prompt:"Ingest Riverview Ranch Handbook 48 pages and create tasks",intent:"property.handbook.ingest",force:"local"},
+    finance:{label:"Finance Categorize",group:"FINANCE",prompt:"Categorize last 12 transactions: Tractor Supply $482, Vet $220, Fuel $89",intent:"finance.categorize",force:"local"},
+    finance_report:{label:"Finance P&L",group:"FINANCE",prompt:"Generate monthly P&L",intent:"finance.report",force:"local"},
+    livestock:{label:"Livestock Vet Check",group:"LIVESTOCK",prompt:"Maple needs vet check SA-104",intent:"livestock.health",force:"local"},
+    herd:{label:"Herd Overview",group:"LIVESTOCK",prompt:"Herd overview 12 animals",intent:"livestock.herd",force:"local"},
+    pasture:{label:"Pasture Check",group:"LIVESTOCK",prompt:"Pasture check daily observation",intent:"livestock.pasture",force:"local"}
+  };
+  function buildRun(scenarioId,customPrompt,toggles){
+    var t=toggles||{};function on(id){return t[id]!==false;}
+    var sc=SCENARIOS[scenarioId]||null;
+    var prompt=customPrompt||(sc&&sc.prompt)||"";
+    var intent=(sc&&sc.intent)||"property.general";
+    var want=(sc&&sc.force)||classify(prompt);
+    var notes=[];
+    if(want==="cloud"&&!on("openrouter")){want="local";notes.push("router:OpenRouter disabled — falling back to local");}
+    if(want==="local"&&!on("llama")){if(on("openrouter")){want="cloud";notes.push("router:Local 8B disabled — escalating to cloud");}else return {error:"No generation layer enabled.",prompt:prompt,intent:intent,phases:[],totalMs:0,path:[],notes:notes};}
+    var phases=[];function phase(layer,durMs,logs){phases.push({layer:layer,durMs:durMs,logs:logs});}
+    if(on("apple")) phase("apple",200,[["apple","Apple Intelligence: intent classified as "+intent]]); else notes.push("sys:Apple layer off — skipping intent pass");
+    phase("router",300,[["router","Router: "+(want==="cloud"?"complex brief -> OpenRouter cloud path":"routine brief -> local Llama path")]]);
+    if(want==="cloud") phase("openrouter",2000,[["cloud","OpenRouter: streaming draft ("+(classify(prompt)==="cloud"?"lease-aware":"general")+")"]]);
+    else{if(on("llamacpp")) phase("llamacpp",500,[["local","llama.cpp: Metal backend warm, 8B resident"]]); else notes.push("sys:llama.cpp off — generating direct"); phase("llama",1200,[["local","Llama 8B: generated answer ("+prompt.slice(0,42)+(prompt.length>42?"…":"")+")"]]);}
+    var isHandbook=intent==="property.handbook.ingest";
+    if(on("mcp")){
+      var isFinance=intent==="finance.categorize";
+      if(isHandbook) phase("mcp",800,[["mcp","MCP: file.parse — Riverview Ranch Handbook, 48 pages"],["mcp","MCP: vector.ingest — 127 chunks indexed"],["mcp","MCP: tasks.create — 12 tasks filed"]]);
+      else phase("mcp",isFinance?450:350,[["mcp",isFinance?"MCP: finance.categorize tool — Apple FM on-device classifier (local) → Tractor Supply=FarmOps $482, Vet=AnimalHealth $220, Fuel=Ops $89 — no cloud":"MCP: tool boundary — local plugins"]]);
+    }else notes.push("sys:MCP off — skipping tool boundary");
+    if(on("vector")){
+      var cited=answerFor(prompt);
+      if(isHandbook) phase("vector",900,[["local","Vector: 127 chunks searchable, tasks linked"]]);
+      else phase("vector",400,[["local",cited?"Vector: cited fixture — "+cited.slice(0,48)+"…":"Vector: 3 chunks retrieved, reranked"]]);
+    }
+    var appPhase={layer:"app",durMs:300,logs:[["sys","Property Manager App: answer delivered"]]}; if(isHandbook) appPhase.flash="#34d399"; phases.push(appPhase);
+    var totalMs=0; for(var i=0;i<phases.length;i++) totalMs+=phases[i].durMs;
+    var path=["app"]; for(var i=0;i<phases.length;i++) if(path[path.length-1]!==phases[i].layer) path.push(phases[i].layer);
+    return {prompt:prompt,intent:intent,want:want,phases:phases,totalMs:totalMs,path:path,notes:notes,error:""};
+  }
+  function tickRun(run,elapsedMs){
+    var leds={}; for(var i=0;i<LAYER_IDS.length;i++) leds[LAYER_IDS[i]]="idle";
+    if(!run||!run.phases.length) return {active:"",activeFlash:"",leds:leds,log:[],done:true,tokens:0};
+    var t=0,active="",activeFlash="",log=[];
+    for(var i=0;i<run.phases.length;i++){var p=run.phases[i]; if(elapsedMs < t+p.durMs){active=p.layer;activeFlash=p.flash||"";break;} t+=p.durMs; for(var k=0;k<p.logs.length;k++) log.push({tMs:t,cls:p.logs[k][0],msg:p.logs[k][1]});}
+    var done=elapsedMs>=run.totalMs;
+    if(done){for(var n=0;n<run.notes.length;n++){var parts=run.notes[n].split(":"); log.push({tMs:run.totalMs,cls:parts[0]==="router"?"router":"sys",msg:run.notes[n]});}}
+    if(active) leds[active]="active"; if(active==="router") leds.router="thinking";
+    var tokens=0; for(var j=0;j<log.length;j++) tokens+=8+(log[j].msg.length%24);
+    return {active:active,activeFlash:activeFlash,leds:leds,log:log,done:done,tokens:tokens};
+  }
+  function formatStamp(tMs){var s=Math.floor(tMs/1000);var m=Math.floor(s/60); s=s%60; return "["+(m<10?"0"+m:m)+":"+(s<10?"0"+s:s)+"]";}
+  function formatLog(entry){return formatStamp(entry&&entry.tMs||0)+" "+(entry&&entry.msg||"");}
+  function particleSpots(path,yOf,count,tSec,palette){
+    var pal=palette||{local:"#22d3ee",cloud:"#f0abfc",apple:"#f8fafc",mcp:"#a78bfa",vector:"#a5b4fc"};
+    if(!path||path.length<2) return []; var segs=[];
+    for(var i=0;i+1<path.length;i++){var a=path[i],b=path[i+1];var cls=(a==="apple"||b==="apple")?"apple":(a==="openrouter"||b==="openrouter")?"cloud":(a==="mcp"||b==="mcp")?"mcp":(a==="vector"||b==="vector")?"vector":"local"; segs.push({a:a,b:b,cls:cls});}
+    var spots=[]; for(var k=0;k<count;k++){var f=((tSec*0.45+k/count)%1+1)%1; var pos=f*segs.length; var si=Math.min(segs.length-1,Math.floor(pos)); var fr=pos-si; var seg=segs[si]; var ya=yOf(seg.a), yb=yOf(seg.b); var x=Math.sin((f*segs.length+k)*1.7)*0.9; var z=Math.cos((f*segs.length*1.3+k*2.1))*0.9; spots.push({x:x,y:ya+(yb-ya)*fr,z:z,color:pal[seg.cls]});}
+    return spots;
+  }
+  function envFromHostname(host,queryEnv){
+    if(queryEnv==="dev"||queryEnv==="prod") return queryEnv;
+    var h=String(host||"").toLowerCase();
+    var port=(typeof window!=="undefined"&&window.location&&window.location.port)||"";
+    if(/(^|\.)(intelmini|prod|production)([\.-]|$)/.test(h)||h==="100.85.36.72"||h.indexOf("100.85.36.72:")===0||(h==="localhost"&&port==="18081")) return "prod";
+    if(h==="localhost"&&port==="18080") return "dev";
+    return "dev";
+  }
+  var ENV_CAPTION={dev:"DEV fixture · sample herd · read only",prod:"PROD · live records · read only"};
+  var LIVE_URLS={dev:"http://100.85.188.74:8080",prod:"http://100.85.36.72:8080"};
+  var LIVE_ENDPOINTS={
+    dev:["http://127.0.0.1:18080","http://100.85.188.74:8080","http://openclaw-dev-intel-trial:8080","http://openclaw-dev-intel-trial.local:8080"],
+    prod:["http://127.0.0.1:18081","http://100.85.36.72:8080","http://intelmini.local:8080","http://192.168.50.104:8080"]
+  };
+  var GATEWAY_PORT=18789;
+  var LAYER_ALIAS={"apple-intelligence":"apple","llama.cpp":"llamacpp","ollama":"llama","mlx":"llama","cloud":"openrouter","mcp":"mcp"};
+  function parseSignal(data){
+    if(!data||typeof data!=="object") return null;
+    var rawLayer=data.layer||data.activeLayer||data.current||"";
+    var layer=LAYER_ALIAS[rawLayer]||rawLayer;
+    var meta=layerById(layer);
+    if(!meta) return null;
+    var isFixture=data.fixture===true||data.timestamp==="dev-fixture";
+    return {
+      layer:layer,
+      model:data.model||data.model_id||meta.model,
+      runtime:data.runtime||meta.runtime,
+      vram:data.vram||meta.vram,
+      tps:data.tps!=null?data.tps:(data.tokens_per_sec!=null?data.tokens_per_sec:meta.tps),
+      latencyMs:data.latency_ms!=null?data.latency_ms:null,
+      note:data.note||"",
+      tool:data.tool||"",
+      chunks:data.chunks!=null?data.chunks:"",
+      app:data.app||"",
+      live:!isFixture,
+      raw:data
+    };
+  }
+  function foldTraceEvents(events){
+    if(!Array.isArray(events)||!events.length) return null;
+    var logs=[]; var lastLayer="llama"; var lastModel=""; var lastTps=""; var lastTool=""; var lastApp=""; var path=["app"];
+    for(var i=0;i<events.length;i++){
+      var ev=events[i]||{};
+      var L=LAYER_ALIAS[ev.layer]||ev.layer||"";
+      if(ev.app) lastApp=ev.app;
+      if(ev.tool) lastTool=ev.tool;
+      if(ev.model_id) lastModel=ev.model_id;
+      if(ev.selected_model_id) lastModel=ev.selected_model_id;
+      if(ev.tokens_per_sec!=null) lastTps=Number(ev.tokens_per_sec).toFixed(1);
+      if(L&&layerById(L)){lastLayer=L; if(path[path.length-1]!==L) path.push(L);}
+      var cls=L==="openrouter"?"cloud":L==="apple"?"apple":L==="mcp"?"mcp":ev.kind==="route.decided"?"router":"local";
+      var msg=ev.kind||"event";
+      if(ev.kind==="request.start") msg="▶ "+(ev.app||"app")+" · req "+String(ev.request_id||"").slice(0,8);
+      else if(ev.kind==="route.decided"){msg="Router: "+(ev.task_type||"?")+" · privacy "+(ev.privacy_tier||"?")+" → "+((ev.candidates||[]).map(function(c){return c.model_id;}).join(" → ")); if(path[path.length-1]!=="router") path.push("router");}
+      else if(ev.kind==="mcp.call"){msg="MCP: "+(ev.app||"")+(ev.tool?" · "+ev.tool:""); lastLayer="mcp"; if(path[path.length-1]!=="mcp") path.push("mcp");}
+      else if(ev.kind==="ai.attempt.start") msg="AI #"+ev.attempt+" → "+(ev.model_id||L)+" ("+(ev.provider||"")+")";
+      else if(ev.kind==="ai.attempt.end") msg="AI #"+ev.attempt+" "+(ev.status==="success"?"✓ ":"✖ ")+(ev.status||"")+" · "+(ev.duration_ms||0)+" ms";
+      else if(ev.kind==="request.end"){msg="■ "+(ev.status||"done")+" · "+(ev.selected_model_id||lastModel)+" · "+(ev.total_ms||0)+" ms"; if(path[path.length-1]!=="app") path.push("app");}
+      logs.push({tMs:i*300,cls:cls,msg:msg});
+    }
+    var meta=layerById(lastLayer)||layerById("llama");
+    return {
+      layer:meta.id,
+      model:lastModel||meta.model,
+      runtime:meta.runtime,
+      vram:meta.vram,
+      tps:lastTps||meta.tps,
+      tool:lastTool,
+      chunks:"",
+      app:lastApp,
+      note:logs.length?logs[logs.length-1].msg:"",
+      logs:logs.slice(-24),
+      path:path,
+      live:true,
+      raw:{env:events[events.length-1].env||"dev",tool:lastTool,app:lastApp,events:events.length}
+    };
+  }
+  return {LAYERS:LAYERS,LAYER_IDS:LAYER_IDS,SCENARIOS:SCENARIOS,layerById:layerById,answerFor:answerFor,classify:classify,buildRun:buildRun,tickRun:tickRun,formatStamp:formatStamp,formatLog:formatLog,particleSpots:particleSpots,envFromHostname:envFromHostname,ENV_CAPTION:ENV_CAPTION,parseSignal:parseSignal,foldTraceEvents:foldTraceEvents,LIVE_URLS:LIVE_URLS,LIVE_ENDPOINTS:LIVE_ENDPOINTS,GATEWAY_PORT:GATEWAY_PORT};
+})();
+/* JARVIS-SIM-ENGINE-END */
+</script>
+
+<script>
+(function(){
+  var Sim = window.JarvisSim;
+  var voiceRec = false;
+  var voiceUtt = false;
+  var voicePinned = "idle";
+  var currentUtter = null;
+  var activeRec = null;
+
+  function voiceShown(){
+    if(voiceRec) return "listening";
+    if(voiceUtt) return "speaking";
+    return "idle";
+  }
+  function paintVoice(){
+    var el=document.getElementById("voiceViz");
+    var label=document.getElementById("voiceLabel");
+    var btn=document.getElementById("listenBtn");
+    if(!el||!label) return;
+    var shown=voiceShown();
+    el.classList.remove("idle","listening","speaking");
+    el.classList.add(shown);
+    el.setAttribute("data-state",shown);
+    label.textContent=shown==="listening"?"LISTENING":(shown==="speaking"?"SPEAKING":"");
+    if(btn) btn.setAttribute("aria-pressed",shown==="listening"?"true":"false");
+  }
+  function setVoiceState(next){
+    if(next==="listening"){voiceRec=true; voiceUtt=false; voicePinned="listening";}
+    else if(next==="speaking"){voiceUtt=true; voiceRec=false; voicePinned="speaking";}
+    else {voiceRec=false; voiceUtt=false; voicePinned="idle";}
+    paintVoice();
+  }
+  function preferredEnglishVoice(){
+    var synth=window.speechSynthesis;
+    if(!synth||typeof synth.getVoices!=="function") return null;
+    var voices=synth.getVoices()||[];
+    var names=["Daniel","Arthur","Oliver","Samantha"];
+    var i,j,voice,name,lang;
+    for(i=0;i<names.length;i++){
+      for(j=0;j<voices.length;j++){
+        voice=voices[j];
+        name=String(voice&&voice.name||"");
+        lang=String(voice&&voice.lang||"").toLowerCase();
+        if(name.indexOf(names[i])>=0 && (lang==="" || lang.indexOf("en")===0)) return voice;
+      }
+    }
+    for(j=0;j<voices.length;j++){
+      lang=String(voices[j]&&voices[j].lang||"").toLowerCase();
+      if(lang.indexOf("en")===0) return voices[j];
+    }
+    return null;
+  }
+  function stopSpeaking(){
+    var utt=currentUtter;
+    currentUtter=null;
+    voiceUtt=false;
+    if(utt){utt.onstart=null; utt.onend=null; utt.onerror=null;}
+    try{ if(window.speechSynthesis) window.speechSynthesis.cancel(); }catch(e){}
+    if(!voiceRec && voicePinned==="speaking") voicePinned="idle";
+    paintVoice();
+  }
+  function speak(text){
+    var msg=String(text==null?"":text).replace(/\s+/g," ").trim();
+    stopSpeaking();
+    if(!msg||typeof window.speechSynthesis==="undefined"||typeof window.SpeechSynthesisUtterance!=="function") return;
+    var utt=new window.SpeechSynthesisUtterance(msg);
+    utt.rate=1.0;
+    utt.volume=1.0;
+    var voice=preferredEnglishVoice();
+    if(voice) utt.voice=voice;
+    currentUtter=utt;
+    utt.onstart=function(){
+      if(currentUtter!==utt) return;
+      voiceUtt=true;
+      if(!voiceRec) voicePinned="speaking";
+      paintVoice();
+    };
+    function finishUtter(){
+      if(currentUtter!==utt) return;
+      currentUtter=null;
+      voiceUtt=false;
+      if(!voiceRec && voicePinned==="speaking") voicePinned="idle";
+      paintVoice();
+    }
+    utt.onend=finishUtter;
+    utt.onerror=finishUtter;
+    try{ window.speechSynthesis.speak(utt); }
+    catch(e){ currentUtter=null; voiceUtt=false; paintVoice(); }
+  }
+  window.JarvisVoice={
+    setState:setVoiceState,
+    getState:voiceShown,
+    speak:speak,
+    stopSpeaking:stopSpeaking
+  };
+  if(window.speechSynthesis){
+    if(typeof window.speechSynthesis.getVoices==="function") window.speechSynthesis.getVoices();
+    window.speechSynthesis.onvoiceschanged=function(){
+      if(typeof window.speechSynthesis.getVoices==="function") window.speechSynthesis.getVoices();
+    };
+  }
+  paintVoice();
+  var SLAB_W=3.2, SLAB_H=0.16, SLAB_D=1.8, SLAB_GAP=0.92, TOP_Y=4.5;
+  function yOf(id){return TOP_Y - Sim.LAYER_IDS.indexOf(id)*SLAB_GAP;}
+  var LED={idle:"#334155",active:"#22d3ee",thinking:"#fbbf24"};
+
+  if(typeof THREE==="undefined"){document.body.innerHTML='<div style="padding:20px;color:#fbbf24;font-family:monospace">THREE failed to load — check internet for unpkg. If offline, run local three bundle.</div>'; return;}
+
+  var canvas=document.getElementById("c");
+  var renderer=new THREE.WebGLRenderer({canvas:canvas,antialias:true,alpha:false});
+  renderer.setPixelRatio(window.devicePixelRatio||1);
+  renderer.setSize(window.innerWidth,window.innerHeight);
+  renderer.setClearColor(0x0b1220,1);
+
+  var scene=new THREE.Scene();
+  scene.background=new THREE.Color(0x0b1220);
+  var DEFAULT_TARGET_Y=1.1;
+  var camera=new THREE.PerspectiveCamera(50,window.innerWidth/window.innerHeight,0.1,100);
+  camera.position.set(5.4, 2.3, 10.4);
+
+  var controls;
+  if(typeof THREE.OrbitControls==="function"){
+    controls=new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping=true;
+    controls.dampingFactor=0.08;
+    controls.minDistance=4;
+    controls.maxDistance=40;
+    controls.enablePan=true;
+    controls.target.set(0,DEFAULT_TARGET_Y,0);
+    controls.update();
+  }else{
+    controls={target:new THREE.Vector3(0,DEFAULT_TARGET_Y,0),update:function(){}};
+  }
+
+  scene.add(new THREE.AmbientLight(0xffffff,0.55));
+  var dir=new THREE.DirectionalLight(0xffffff,1.1); dir.position.set(6,10,6); scene.add(dir);
+  var pt=new THREE.PointLight(0x22d3ee,12); pt.position.set(-6,2,4); scene.add(pt);
+
+  var slabGeo=new THREE.BoxGeometry(SLAB_W,SLAB_H,SLAB_D);
+  var slabEdges=new THREE.EdgesGeometry(slabGeo);
+  var ledGeo=new THREE.SphereGeometry(0.08,16,16);
+
+  function textSprite(lines,accent,scale){
+    var c=document.createElement("canvas"); c.width=512; c.height=128;
+    var g=c.getContext("2d"); g.clearRect(0,0,512,128); g.textAlign="center";
+    g.fillStyle=accent||"#e2e8f0"; g.font="700 28px -apple-system,system-ui,sans-serif"; g.fillText(lines[0]||"",256,52);
+    g.fillStyle="rgba(148,163,184,0.95)"; g.font="500 20px -apple-system,system-ui,sans-serif"; g.fillText(lines[1]||"",256,86);
+    var tex=new THREE.CanvasTexture(c); tex.colorSpace=THREE.SRGBColorSpace; tex.anisotropy=4;
+    var mat=new THREE.SpriteMaterial({map:tex,transparent:true,depthWrite:false});
+    var spr=new THREE.Sprite(mat); spr.scale.set(scale[0],scale[1],scale[2]||1); return spr;
+  }
+
+  var slabs=[]; var labels=[]; var tags=[]; var leds=[]; var mats=[];
+  for(var i=0;i<Sim.LAYERS.length;i++){
+    var layer=Sim.LAYERS[i]; var y=yOf(layer.id);
+    var mat=new THREE.MeshStandardMaterial({color:layer.color,emissive:layer.color,emissiveIntensity:0.2,transparent:true,opacity:0.34,roughness:0.15,metalness:0.55,depthWrite:false});
+    var mesh=new THREE.Mesh(slabGeo,mat); mesh.position.set(0,y,0); mesh.userData.layerId=layer.id; scene.add(mesh); mats.push(mat);
+    var edgeMat=new THREE.LineBasicMaterial({color:layer.color,transparent:true,opacity:0.5});
+    var line=new THREE.LineSegments(slabEdges,edgeMat); line.position.copy(mesh.position); scene.add(line);
+    var ledMat=new THREE.MeshStandardMaterial({color:LED.idle,emissive:LED.idle,emissiveIntensity:1});
+    var led=new THREE.Mesh(ledGeo,ledMat); led.position.set(-SLAB_W/2-0.35,y,SLAB_D/2-0.3); scene.add(led); leds.push({mesh:led,mat:ledMat,edgeMat:edgeMat});
+    var lbl=textSprite([layer.name,layer.sub],layer.color,[2.35,0.58,1]); scene.add(lbl); labels.push(lbl);
+    var tag=textSprite([layer.model+" · "+layer.tps+" t/s",""], "#94a3b8", [2.1,0.52,1]); scene.add(tag); tags.push(tag);
+    slabs.push({id:layer.id,mesh:mesh,y:y,mat:mat,edgeMat:edgeMat,led:led,ledMat:ledMat});
+  }
+  function anchorStackText(){
+    var camLen=Math.hypot(camera.position.x, camera.position.z)||1;
+    var fx=camera.position.x/camLen, fz=camera.position.z/camLen;
+    for(var si=0;si<slabs.length;si++){
+      var s=slabs[si];
+      labels[si].position.set(fx * (SLAB_D * 0.35), s.y + SLAB_H * 0.5 + 0.25, fz * (SLAB_D * 0.35));
+      tags[si].position.set(fx * (SLAB_D * 0.54), s.y - SLAB_H * 0.5 - 0.16, fz * (SLAB_D * 0.54));
+    }
+  }
+  anchorStackText();
+
+  var P_COUNT=90;
+  var particleGeo=new THREE.BufferGeometry();
+  var posArr=new Float32Array(P_COUNT*3); var colArr=new Float32Array(P_COUNT*3);
+  particleGeo.setAttribute("position",new THREE.BufferAttribute(posArr,3));
+  particleGeo.setAttribute("color",new THREE.BufferAttribute(colArr,3));
+  var particleMat=new THREE.PointsMaterial({size:0.11,vertexColors:true,transparent:true,opacity:0.95,blending:THREE.AdditiveBlending,depthWrite:false,sizeAttenuation:true});
+  var particles=new THREE.Points(particleGeo,particleMat); scene.add(particles);
+  var tmpColor=new THREE.Color();
+
+  var raycaster=new THREE.Raycaster(); var mouse=new THREE.Vector2();
+  var hoveredId=""; var selectedId=""; var downPos=null;
+  function onPointerMove(e){
+    var rect=canvas.getBoundingClientRect();
+    mouse.x=((e.clientX-rect.left)/rect.width)*2-1;
+    mouse.y=-((e.clientY-rect.top)/rect.height)*2+1;
+    raycaster.setFromCamera(mouse,camera);
+    var intersects=raycaster.intersectObjects(slabs.map(function(s){return s.mesh;}));
+    var nid=intersects.length?intersects[0].object.userData.layerId:"";
+    if(nid!==hoveredId){hoveredId=nid; canvas.style.cursor=nid?"pointer":"";}
+  }
+  function onClick(e){
+    if(downPos && Math.hypot(e.clientX-downPos.x, e.clientY-downPos.y)>5) return;
+    var rect=canvas.getBoundingClientRect();
+    mouse.x=((e.clientX-rect.left)/rect.width)*2-1;
+    mouse.y=-((e.clientY-rect.top)/rect.height)*2+1;
+    raycaster.setFromCamera(mouse,camera);
+    var intersects=raycaster.intersectObjects(slabs.map(function(s){return s.mesh;}));
+    if(intersects.length){
+      var id=intersects[0].object.userData.layerId;
+      selectedId=selectedId===id?"":id;
+      updateDetail();
+    }
+  }
+  canvas.addEventListener("pointerdown",function(e){downPos={x:e.clientX,y:e.clientY};});
+  canvas.addEventListener("mousedown",function(e){downPos={x:e.clientX,y:e.clientY};});
+  canvas.addEventListener("mousemove",onPointerMove); canvas.addEventListener("click",onClick);
+
+  // HUD state
+  var env=(function(){var q=new URLSearchParams(window.location.search).get("env"); return Sim.envFromHostname(window.location.hostname,q);})();
+  var toggles={apple:true,llama:true,llamacpp:true,mcp:true,openrouter:true,vector:true};
+  var run=Sim.buildRun("triage","",toggles); var runId=0; var elapsed=0; var runningId="triage";
+  var live=false; var liveData=null; var liveAt=0; var liveErr=""; var liveUrlIndex=0;
+
+  function visible(id){return toggles[id]!==false;}
+
+  // Build sim buttons grouped
+  var simDiv=document.getElementById("simButtons");
+  var groups={"PROPERTY MANAGER":["lease","triage","rent","tenant","handbook"],"FINANCE":["finance","finance_report"],"LIVESTOCK":["livestock","herd","pasture"]};
+  Object.keys(groups).forEach(function(gName){
+    var h3=document.createElement("h3"); h3.textContent=gName; simDiv.appendChild(h3);
+    groups[gName].forEach(function(key){
+      var sc=Sim.SCENARIOS[key]; if(!sc) return;
+      var btn=document.createElement("button"); btn.className="sim"; btn.textContent=sc.label;
+      btn.setAttribute("data-key",key);
+      btn.addEventListener("click",function(){runScenario(key);});
+      simDiv.appendChild(btn);
+    });
+  });
+
+  // Toggles
+  var toggDiv=document.getElementById("toggles");
+  ["apple","llama","llamacpp","mcp","openrouter","vector"].forEach(function(id){
+    var layer=Sim.layerById(id);
+    var label=document.createElement("label");
+    var cb=document.createElement("input"); cb.type="checkbox"; cb.checked=true;
+    cb.addEventListener("change",function(){toggles[id]=cb.checked;});
+    label.appendChild(cb); label.appendChild(document.createTextNode(" "+layer.name));
+    toggDiv.appendChild(label);
+  });
+
+  // Env UI
+  function endpointListFor(e){
+    return (Sim.LIVE_ENDPOINTS && Sim.LIVE_ENDPOINTS[e]) || [Sim.LIVE_URLS[e]];
+  }
+  function setEnv(newEnv){
+    env=newEnv;
+    document.getElementById("envbadge").textContent=env.toUpperCase();
+    document.getElementById("envbadge").className="envbadge "+env;
+    document.getElementById("envcap").textContent=Sim.ENV_CAPTION[env];
+    document.getElementById("envLine").textContent="Env · "+env;
+    document.getElementById("isoLine").textContent=env+"→"+env;
+    document.getElementById("bottomUrls").textContent="page · "+(env==="prod"?"PROD via 18081 / intelmini.local":"DEV via 18080")+" · signal · /api/signal?env="+env+" · trace · /api/events?env="+env;
+    document.getElementById("endpoints").textContent=endpointListFor(env).join("\n");
+    var u=new URL(window.location.href); u.searchParams.set("env",env); window.history.replaceState({},'',u);
+    if(live){liveData=null; liveAt=0; liveUrlIndex=0;}
+  }
+  document.getElementById("btnDev").addEventListener("click",function(){setEnv("dev"); start("handbook","");});
+  document.getElementById("btnProd").addEventListener("click",function(){setEnv("prod"); start("handbook","");});
+
+  document.getElementById("envbadge").textContent=env.toUpperCase();
+  document.getElementById("envbadge").className="envbadge "+env;
+  document.getElementById("envcap").textContent=Sim.ENV_CAPTION[env];
+  document.getElementById("hostLine").textContent="Host · "+(window.location.hostname||"file")+":"+ (window.location.port||"");
+  document.getElementById("envLine").textContent="Env · "+env;
+  document.getElementById("isoLine").textContent=env+"→"+env;
+  document.getElementById("bottomUrls").textContent="page · "+(env==="prod"?"PROD via 18081 / intelmini.local":"DEV via 18080")+" · signal · /api/signal?env="+env+" · trace · /api/events?env="+env;
+  document.getElementById("endpoints").textContent=endpointListFor(env).join("\n");
+
+  function start(scenarioId,custom){
+    askMeta=null;
+    run=Sim.buildRun(scenarioId,custom,toggles); runId++; elapsed=0; runningId=scenarioId||"custom";
+    updateButtons(); updateDetail();
+  }
+  function updateButtons(){
+    var btns=simDiv.querySelectorAll("button.sim");
+    for(var i=0;i<btns.length;i++){var b=btns[i]; var k=b.getAttribute("data-key"); if(k===runningId) b.classList.add("running"); else b.classList.remove("running");}
+    document.getElementById("btnDev").classList.toggle("running", env==="dev");
+    document.getElementById("btnProd").classList.toggle("running", env==="prod");
+  }
+  function updateDetail(){
+    var detailId=selectedId|| (live && liveData ? liveData.layer : (simState.active||"llama"));
+    var detail=Sim.layerById(detailId)||Sim.layerById("llama");
+    document.getElementById("selLine").textContent=selectedId||detailId||"—";
+    var modelShown=(askMeta&&askMeta.selectedModelId)?String(askMeta.selectedModelId):(live&&liveData?liveData.model:detail.model);
+    document.getElementById("modelLine").textContent=modelShown;
+    document.getElementById("runtimeLine").textContent=live&&liveData?liveData.runtime:detail.runtime;
+    document.getElementById("vramLine").textContent=live&&liveData?liveData.vram:detail.vram;
+    document.getElementById("tpsLine").textContent=live&&liveData?liveData.tps:detail.tps;
+    var toolVal=(live&&liveData&&liveData.tool)||(runningId==="handbook"?"file.parse → vector.ingest → tasks.create":runningId==="finance"?"finance.categorize":runningId==="livestock"?"livestock.get":"—");
+    var chunksVal=(live&&liveData&&liveData.chunks!==""&&liveData.chunks!=null)?String(liveData.chunks):(runningId==="handbook"?"127":runningId==="finance"?"12":"3");
+    var appVal=(askMeta&&askMeta.app)?String(askMeta.app):((live&&liveData&&liveData.app)||(run&&run.intent)||"property.general");
+    var toolEl=document.getElementById("toolLine"); if(toolEl) toolEl.textContent=toolVal;
+    var chunksEl=document.getElementById("chunksLine"); if(chunksEl) chunksEl.textContent=chunksVal;
+    var appEl=document.getElementById("appLine"); if(appEl) appEl.textContent=appVal;
+    document.getElementById("detailTitle").textContent=(live&&liveData&&liveData.layer===detail.id?"● LIVE ":"")+detail.name+" — "+detail.sub;
+    document.getElementById("bottomPrompt").textContent="Last prompt · "+(run.prompt||"—");
+    document.getElementById("lastPrompt").textContent=(run.prompt||"—").slice(0,120);
+    document.getElementById("ledLine").textContent=(live&&liveData?liveData.layer:simState.active)||"idle";
+    var grid=document.getElementById("detailGrid"); grid.innerHTML="";
+    var extra=[["Tool",toolVal],["Chunks",chunksVal],["App",appVal]];
+    [["Model",modelShown],["Runtime",detail.runtime],["VRAM",detail.vram],["t/s",detail.tps],["Tokens",String(simState.tokens)],["LED",simState.leds[detail.id]||"idle"]].concat(extra).forEach(function(kv){
+      if(!kv[1]) return;
+      var div=document.createElement("div"); var k=document.createElement("span"); k.className="k"; k.textContent=kv[0]+" · "; div.appendChild(k); div.appendChild(document.createTextNode(kv[1])); grid.appendChild(div);
+    });
+  }
+
+  var simState=Sim.tickRun(run,elapsed);
+  var clock=new THREE.Clock();
+
+  var traceEl=document.getElementById("traceLog");
+  var askTraceLine="";
+  var askMeta=null;
+  function paintAskTrace(){
+    if(!askTraceLine||!traceEl||typeof traceEl.appendChild!=="function") return;
+    var line=document.createElement("div");
+    line.className="sys";
+    line.textContent=askTraceLine;
+    traceEl.appendChild(line);
+    traceEl.scrollTop=traceEl.scrollHeight;
+  }
+  function renderLog(){
+    if(live){
+      if(liveData){
+        var r=liveData.raw||{};
+        var html='<div class="sys">● LIVE '+env.toUpperCase()+' · '+ (r.env||env) +'</div>';
+        if(liveData.logs && liveData.logs.length){
+          for(var li=0;li<liveData.logs.length;li++){
+            var le=liveData.logs[li];
+            html+='<div class="'+le.cls+'"><span class="t">'+Sim.formatStamp(le.tMs)+'</span> '+le.msg+'</div>';
+          }
+        } else {
+          html+='<div>layer · '+liveData.layer+'</div><div>model · '+liveData.model+'</div><div>tool · '+(liveData.tool||r.tool||"")+'</div><div>app · '+(liveData.app||r.app||"")+'</div><div>t/s · '+liveData.tps+'</div>'+(liveData.note?'<div class="sys">'+liveData.note+'</div>':"");
+        }
+        traceEl.innerHTML=html;
+        traceEl.scrollTop=traceEl.scrollHeight;
+      }
+      else traceEl.innerHTML='<span style="color:#475569">LIVE trying '+(endpointListFor(env)[liveUrlIndex]||"")+'<br>'+(liveErr||"connecting…")+'</span>';
+    } else if(!simState.log.length){
+      traceEl.innerHTML='<span style="color:#475569">Run a simulation… click a product button</span>';
+    } else {
+      var simHtml=""; for(var i=0;i<simState.log.length;i++){var e=simState.log[i]; var cls=e.cls; simHtml+='<div class="'+cls+'"><span class="t">'+Sim.formatStamp(e.tMs)+'</span> '+e.msg+'</div>';} traceEl.innerHTML=simHtml; traceEl.scrollTop=traceEl.scrollHeight;
+    }
+    paintAskTrace();
+  }
+
+  function animate(){
+    requestAnimationFrame(animate);
+    var dt=clock.getDelta(); var t=clock.elapsedTime;
+    var running=elapsed < run.totalMs + 1200;
+    if(running) elapsed+=100;
+    simState=Sim.tickRun(run,elapsed);
+    var liveFresh=live && liveData && (Date.now()-liveAt < 3000);
+    var effActive=liveFresh?liveData.layer:simState.active;
+    var effLeds={};
+    if(liveFresh){Sim.LAYER_IDS.forEach(function(id){effLeds[id]=id===liveData.layer?"active":"idle";});} else effLeds=simState.leds;
+
+    for(var si=0;si<slabs.length;si++){
+      var s=slabs[si]; var lid=s.id; if(!visible(lid)){s.mesh.visible=false; s.led.visible=false; continue;} else{s.mesh.visible=true; s.led.visible=true;}
+      var led=effLeds[lid]||"idle";
+      var pulse=0.5+0.5*Math.sin(t*4); var eI=0.18;
+      if(led==="active") eI=0.55+0.35*pulse; else if(led==="thinking") eI=(t%0.9)<0.45?0.7:0.25;
+      if(selectedId===lid) eI+=0.25;
+      if(lid==="mcp"&&led==="active") eI=Math.min(1.4,eI*1.4+0.25);
+      if(simState.activeFlash && effActive===lid) eI=Math.min(1.4,eI+0.6);
+      s.mat.emissiveIntensity=s.mat.emissiveIntensity? (s.mat.emissiveIntensity*0.9 + eI*0.1) : eI;
+      if(!visible(lid)) s.mat.emissiveIntensity=0.05;
+      var ledCol=LED[led]||LED.idle; s.ledMat.color.set(ledCol); s.ledMat.emissive.set(ledCol); s.ledMat.emissiveIntensity=led==="idle"?0.4:1.2+pulse;
+      var sel=s.id===selectedId; s.edgeMat.color.set(sel?"#ffffff":Sim.layerById(lid).color); s.edgeMat.opacity=sel?0.95:0.5;
+    }
+
+    var route=liveFresh && liveData.path && liveData.path.length>1 ? liveData.path.filter(visible) : (simState.done?[]:run.path.filter(visible));
+    var spots=Sim.particleSpots(route,yOf,P_COUNT,t);
+    var pos=particleGeo.attributes.position.array; var col=particleGeo.attributes.color.array;
+    for(var k=0;k<P_COUNT;k++){
+      var sp=spots[k]||{x:0,y:-999,z:0,color:"#000000"};
+      pos[k*3]=sp.x; pos[k*3+1]=sp.y; pos[k*3+2]=sp.z;
+      tmpColor.set(sp.color); col[k*3]=tmpColor.r; col[k*3+1]=tmpColor.g; col[k*3+2]=tmpColor.b;
+    }
+    particleGeo.attributes.position.needsUpdate=true;
+    particleGeo.attributes.color.needsUpdate=true;
+
+    controls.update();
+    anchorStackText();
+
+    if(runId%2===0 || !running || liveFresh) {updateDetail(); renderLog();}
+
+    renderer.render(scene,camera);
+  }
+
+  window.addEventListener("resize",function(){camera.aspect=window.innerWidth/window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth,window.innerHeight);});
+
+  function spokenAnswer(prompt, scenarioId){
+    var lines={
+      handbook:"Riverview Ranch Handbook ingested: 48 pages parsed into 127 vector chunks and 12 tasks created.",
+      lease:"Riverview 24-page lease renewal summarized via cloud fallback.",
+      triage:"Maintenance triage P1: well pump pressure low, technician dispatched locally.",
+      rent:"Unit 4B rent delinquency notice drafted.",
+      tenant:"Ranch hand notified: Maple broke the fence.",
+      finance:"12 transactions categorized on-device: Tractor Supply 482 dollars, Vet 220 dollars, Fuel 89 dollars.",
+      finance_report:"Monthly profit and loss report generated locally.",
+      pasture:"Pasture check complete. Daily observation is current."
+    };
+    if(scenarioId==="livestock"||scenarioId==="herd"||scenarioId==="pasture"){
+      var cited=Sim.answerFor(prompt);
+      if(cited) return cited;
+      if(lines[scenarioId]) return lines[scenarioId];
+    }
+    if(scenarioId&&lines[scenarioId]) return lines[scenarioId];
+    var fromPrompt=Sim.answerFor(prompt);
+    if(fromPrompt) return fromPrompt;
+    var text=String(prompt||"").replace(/\s+/g," ").trim();
+    var keys=["handbook","lease","triage","rent","tenant","finance","finance_report","livestock","herd","pasture"];
+    for(var i=0;i<keys.length;i++){
+      var sc=Sim.SCENARIOS[keys[i]];
+      if(sc&&text&&text===sc.prompt) return spokenAnswer(text, keys[i]);
+    }
+    return text?("Processed locally by Jarvis: "+text):"Answer delivered.";
+  }
+  function maybeSpeak(prompt, scenarioId, force){
+    var box=document.getElementById("speakToggle");
+    if(!force && (!box || !box.checked)) return;
+    window.JarvisVoice.speak(spokenAnswer(prompt, scenarioId));
+  }
+  function askComponent(scenarioId){
+    if(scenarioId==="lease"||scenarioId==="triage"||scenarioId==="rent"||scenarioId==="tenant"||scenarioId==="handbook"||scenarioId==="finance"||scenarioId==="finance_report") return "property_manager";
+    return "ranchbrain";
+  }
+  function askDev(prompt, forceSpeak, scenarioId){
+    if(!scenarioId) start(null, prompt);
+    var component=askComponent(scenarioId);
+    var shouldSpeak=!!forceSpeak;
+    if(!shouldSpeak){
+      var box=document.getElementById("speakToggle");
+      shouldSpeak=!!(box && box.checked);
+    }
+    var settled=false;
+    function fallback(){
+      if(settled) return;
+      settled=true;
+      try{ maybeSpeak(prompt, scenarioId||"", forceSpeak); }catch(err){}
+    }
+    var req;
+    try{
+      req=fetch("/api/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({component:component,prompt:prompt})});
+    }catch(err){
+      fallback();
+      return;
+    }
+    try{ Promise.resolve(req).then(function(r){
+      var http200=r && (r.status===200 || (r.ok===true && typeof r.status!=="number"));
+      if(!http200){ fallback(); return null; }
+      try{ return Promise.resolve(typeof r.json==="function"?r.json():null); }
+      catch(err){ fallback(); return null; }
+    }).then(function(data){
+      if(settled) return;
+      if(!data || !data.content){ fallback(); return; }
+      settled=true;
+      var modelId=data.selectedModelId?String(data.selectedModelId):"";
+      var latency=data.latencyMs!=null?data.latencyMs:(data.latency!=null?data.latency:null);
+      askMeta={selectedModelId:modelId,app:data.app?String(data.app):component,component:component,latency:latency};
+      var lineText=(modelId?modelId+" ":"")+(latency!=null?String(latency)+"ms ":"")+String(data.content);
+      askTraceLine=lineText;
+      try{
+        var trace=document.getElementById("traceLog");
+        if(trace && typeof trace.appendChild==="function"){
+          var line=document.createElement("div");
+          line.className="sys";
+          line.textContent=lineText;
+          trace.appendChild(line);
+          trace.scrollTop=trace.scrollHeight;
+        }
+      }catch(err){}
+      try{
+        var shown=String(prompt||"—");
+        var last=document.getElementById("lastPrompt");
+        if(last) last.textContent=shown.slice(0,120);
+        var bottom=document.getElementById("bottomPrompt");
+        if(bottom) bottom.textContent="Last prompt · "+shown;
+        if(modelId){
+          var modelEl=document.getElementById("modelLine");
+          if(modelEl) modelEl.textContent=modelId;
+          var grid=document.getElementById("detailGrid");
+          if(grid && typeof document.createElement==="function"){
+            var row=document.createElement("div");
+            row.textContent="Model · "+modelId;
+            if(typeof grid.replaceChildren==="function") grid.replaceChildren(row);
+            else if(typeof grid.appendChild==="function") grid.appendChild(row);
+          }
+        }
+        var appEl=document.getElementById("appLine");
+        if(appEl && askMeta.app) appEl.textContent=askMeta.app;
+      }catch(err){}
+      try{ if(shouldSpeak && window.JarvisVoice) window.JarvisVoice.speak(String(data.content)); }catch(err){}
+    }).catch(function(){ fallback(); });
+    }catch(err){ fallback(); }
+  }
+  function runScenario(key){
+    start(key,"");
+    if(typeof live!=="undefined" && live===true && typeof env!=="undefined" && env==="dev"){
+      askDev(run.prompt, false, key);
+      return;
+    }
+    maybeSpeak(run.prompt, key);
+  }
+  function runCustom(){
+    var v=document.getElementById("customInput").value.trim();
+    if(!v) return;
+    if(typeof live!=="undefined" && live===true && typeof env!=="undefined" && env==="dev"){
+      askDev(v, false);
+      return;
+    }
+    start(null,v);
+    maybeSpeak(v);
+  }
+  function beginListen(){
+    if(window.speechSynthesis && window.speechSynthesis.paused) window.speechSynthesis.resume();
+    var speakBox=document.getElementById("speakToggle");
+    if(speakBox) speakBox.checked=true;
+    window.JarvisVoice.stopSpeaking();
+    if(activeRec){
+      try{activeRec.onresult=null; activeRec.onend=null; activeRec.onerror=null; activeRec.abort();}catch(e){}
+      activeRec=null;
+    }
+    var Ctor=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!Ctor){setVoiceState("idle"); return;}
+    var rec=new Ctor();
+    var transcript="";
+    var settled=false;
+    activeRec=rec;
+    rec.lang="en-US";
+    rec.interimResults=false;
+    rec.continuous=false;
+    voiceRec=true;
+    voicePinned="listening";
+    paintVoice();
+    rec.onresult=function(ev){
+      var text="";
+      var startAt=ev.resultIndex||0;
+      for(var i=startAt;i<ev.results.length;i++){
+        if(ev.results[i]&&ev.results[i][0]) text+=ev.results[i][0].transcript||"";
+      }
+      transcript=text.replace(/\s+/g," ").trim();
+      var input=document.getElementById("customInput");
+      if(input) input.value=transcript;
+    };
+    function finish(runQuery){
+      if(settled) return;
+      settled=true;
+      if(activeRec===rec) activeRec=null;
+      voiceRec=false;
+      if(voiceUtt) voicePinned="speaking";
+      else voicePinned="idle";
+      paintVoice();
+      if(runQuery&&transcript){
+        var input=document.getElementById("customInput");
+        if(input) input.value=transcript;
+        if(typeof live!=="undefined" && live===true && typeof env!=="undefined" && env==="dev"){
+          askDev(transcript, true);
+        } else {
+          start(null,transcript);
+          maybeSpeak(transcript, "", true);
+        }
+      }
+    }
+    rec.onerror=function(){finish(false);};
+    rec.onend=function(){finish(true);};
+    try{rec.start();}catch(e){finish(false);}
+  }
+  document.getElementById("listenBtn").addEventListener("click",beginListen);
+  document.getElementById("customRun").addEventListener("click",runCustom);
+  document.getElementById("customInput").addEventListener("keydown",function(e){if(e.key==="Enter") runCustom();});
+
+  var liveBtn=document.getElementById("liveBtn");
+  var liveTitle=document.getElementById("traceTitle");
+  var liveErrEl=document.getElementById("liveErr");
+  var glow=document.getElementById("glow");
+  liveBtn.addEventListener("click",function(){
+    live=!live; if(live){liveBtn.textContent="● LIVE ON — "+env.toUpperCase(); liveBtn.classList.add("on"); liveTitle.textContent="LIVE SIGNAL — "+env.toUpperCase(); document.getElementById("liveStatus").textContent="Live: connecting to "+env; document.getElementById("liveStatus").className=""; glow.style.background="var(--amber)"; liveUrlIndex=0;}
+    else{liveBtn.textContent="○ SIM — Click for LIVE"; liveBtn.classList.remove("on"); liveTitle.textContent="LIVE TRACE LOG"; document.getElementById("liveStatus").textContent="Live: off (sim drives LEDs)"; document.getElementById("liveStatus").className=""; liveErrEl.style.display="none"; glow.style.background="var(--green)";}
+  });
+
+  function applyLiveParsed(parsed, sourceLabel){
+    liveData=parsed; liveAt=Date.now(); liveErr=""; liveErrEl.style.display="none";
+    document.getElementById("liveStatus").textContent="Live: "+env+" via "+sourceLabel;
+    document.getElementById("liveStatus").className="ok";
+    glow.style.background="var(--cyan)"; glow.style.boxShadow="0 0 12px var(--cyan)";
+  }
+
+  function tryFetchLive(urls, idx){
+    if(idx>=urls.length){liveErr="all endpoints failed"; liveErrEl.textContent=liveErr+" — check tunnels 18080/18081 and intelmini.local"; liveErrEl.style.display="block"; return;}
+    liveUrlIndex=idx;
+    var base=urls[idx];
+    var traceUrl=base+"/api/events?env="+env+"&t="+Date.now();
+    fetch(traceUrl,{cache:"no-store",mode:"cors"}).then(function(r){if(!r.ok) throw new Error("HTTP "+r.status); return r.json();}).then(function(d){
+      var folded=Sim.foldTraceEvents(d&&d.events);
+      if(folded){applyLiveParsed(folded, base+" /api/events"); return;}
+      throw new Error("empty trace");
+    }).catch(function(){
+      var url=base+"/api/signal?env="+env+"&t="+Date.now();
+      fetch(url,{cache:"no-store",mode:"cors"}).then(function(r){if(!r.ok) throw new Error("HTTP "+r.status+" from "+base); return r.json();}).then(function(d){
+        var parsed=Sim.parseSignal(d); if(!parsed) throw new Error("bad shape from "+base);
+        applyLiveParsed(parsed, base);
+      }).catch(function(err){
+        liveErr=String(err.message||err);
+        tryFetchLive(urls, idx+1);
+      });
+    });
+  }
+
+  function fetchLive(){
+    if(!live) return;
+    fetch("/api/events?env="+env+"&t="+Date.now(),{cache:"no-store"}).then(function(r){if(!r.ok) throw new Error("HTTP "+r.status); return r.json();}).then(function(d){
+      var folded=Sim.foldTraceEvents(d&&d.events);
+      if(folded){applyLiveParsed(folded, "same-origin /api/events"); return;}
+      throw new Error("no trace events");
+    }).catch(function(){
+      fetch("/api/signal?env="+env+"&t="+Date.now(),{cache:"no-store"}).then(function(r){if(!r.ok) throw new Error("HTTP "+r.status); return r.json();}).then(function(d){
+        var parsed=Sim.parseSignal(d); if(parsed){applyLiveParsed(parsed, "same-origin /api/signal"); return;}
+        throw new Error("bad same-origin");
+      }).catch(function(){
+        tryFetchLive(endpointListFor(env), 0);
+      });
+    });
+  }
+  setInterval(fetchLive,900);
+
+  updateButtons(); updateDetail(); renderLog(); animate();
+  // Auto-start handbook to show 8 slabs flowing
+  setTimeout(function(){start("handbook","");}, 300);
+})();
+</script>
+</body>
+</html>

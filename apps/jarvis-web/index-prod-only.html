@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Jarvis Ranch OS - PROD Only - 3D AI Trace</title>
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script src="/OrbitControls.js"></script>
+<script>
+if (typeof THREE !== "undefined" && typeof THREE.OrbitControls !== "function") {
+// Local UMD orbit control. three@0.160.0 does not publish examples/js/controls/OrbitControls.js.
+(function (root) {
+  var THREE = root && root.THREE;
+  if (!THREE || typeof THREE.Vector3 !== "function") return;
+
+  var ROTATE = 0;
+  var PAN = 1;
+  var NONE = -1;
+
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
+  function OrbitControls(camera, domElement) {
+    this.camera = camera;
+    this.domElement = domElement || null;
+    this.target = new THREE.Vector3(0, 0, 0);
+    this.enableDamping = false;
+    this.dampingFactor = 0.05;
+    this.minDistance = 0;
+    this.maxDistance = Infinity;
+    this.enablePan = true;
+    this.enableZoom = true;
+    this.enableRotate = true;
+    this.rotateSpeed = 1;
+
+    var spherical = { theta: 0, phi: Math.PI / 2, radius: 1 };
+    var rotateDelta = { theta: 0, phi: 0 };
+    var panOffset = { x: 0, y: 0, z: 0 };
+    var zoomAccum = 0;
+    var state = NONE;
+    var pointers = {};
+    var sawPointer = false;
+    var self = this;
+
+    function offsetFromCamera() {
+      return {
+        x: camera.position.x - self.target.x,
+        y: camera.position.y - self.target.y,
+        z: camera.position.z - self.target.z,
+      };
+    }
+
+    function readSpherical() {
+      var offset = offsetFromCamera();
+      var radius = Math.hypot(offset.x, offset.y, offset.z) || 1;
+      spherical.radius = radius;
+      spherical.phi = Math.acos(clamp(offset.y / radius, -1, 1));
+      spherical.theta = Math.atan2(offset.x, offset.z);
+    }
+
+    function elementSize() {
+      var el = self.domElement;
+      var width = 800;
+      var height = 600;
+      if (!el) return { width: width, height: height };
+      if (el.clientWidth) width = el.clientWidth;
+      if (el.clientHeight) height = el.clientHeight;
+      if (typeof el.getBoundingClientRect === "function") {
+        var rect = el.getBoundingClientRect();
+        if (rect.width) width = rect.width;
+        if (rect.height) height = rect.height;
+      }
+      return { width: width, height: height };
+    }
+
+    function rotateBy(dx, dy) {
+      if (!self.enableRotate) return;
+      var size = elementSize();
+      rotateDelta.theta -= (2 * Math.PI * dx / size.width) * self.rotateSpeed;
+      rotateDelta.phi -= (2 * Math.PI * dy / size.height) * self.rotateSpeed;
+    }
+
+    function panBy(dx, dy) {
+      if (!self.enablePan) return;
+      var offset = offsetFromCamera();
+      var len = Math.hypot(offset.x, offset.y, offset.z) || 1;
+      var rx = -offset.z;
+      var ry = 0;
+      var rz = offset.x;
+      var rlen = Math.hypot(rx, ry, rz);
+      if (rlen < 1e-6) {
+        rx = 1;
+        ry = 0;
+        rz = 0;
+      } else {
+        rx /= rlen;
+        ry /= rlen;
+        rz /= rlen;
+      }
+      var ux = ry * offset.z - rz * offset.y;
+      var uy = rz * offset.x - rx * offset.z;
+      var uz = rx * offset.y - ry * offset.x;
+      var ulen = Math.hypot(ux, uy, uz) || 1;
+      ux /= ulen;
+      uy /= ulen;
+      uz /= ulen;
+      var floor = self.minDistance > 0 ? self.minDistance : 1;
+      var factor = Math.max(len, floor) * 0.002;
+      panOffset.x += (-dx * rx + dy * ux) * factor;
+      panOffset.y += (-dx * ry + dy * uy) * factor;
+      panOffset.z += (-dx * rz + dy * uz) * factor;
+    }
+
+    function zoomBy(deltaY) {
+      if (!self.enableZoom || !deltaY) return;
+      zoomAccum += deltaY;
+    }
+
+    function pointerIdOf(event) {
+      return !event || event.pointerId == null ? 1 : event.pointerId;
+    }
+
+    function beginDrag(event) {
+      if (!event) return;
+      var button = event.button || 0;
+      var pan = button === 2 || event.shiftKey === true;
+      var rotate = button === 0 && event.shiftKey !== true;
+      if (!pan && !rotate) return;
+      state = pan ? PAN : ROTATE;
+      pointers[pointerIdOf(event)] = { x: event.clientX || 0, y: event.clientY || 0 };
+      if (self.domElement && typeof self.domElement.setPointerCapture === "function" && event.pointerId != null) {
+        try { self.domElement.setPointerCapture(event.pointerId); } catch (err) { /* already captured */ }
+      }
+    }
+
+    function onPointerDown(event) {
+      if (!event) return;
+      sawPointer = true;
+      beginDrag(event);
+    }
+
+    function onPointerMove(event) {
+      if (state === NONE || !event) return;
+      var id = pointerIdOf(event);
+      var prev = pointers[id];
+      if (!prev) return;
+      var x = event.clientX || 0;
+      var y = event.clientY || 0;
+      var dx = x - prev.x;
+      var dy = y - prev.y;
+      prev.x = x;
+      prev.y = y;
+      if (state === PAN) panBy(dx, dy);
+      else rotateBy(dx, dy);
+    }
+
+    function onPointerUp(event) {
+      delete pointers[pointerIdOf(event)];
+      state = NONE;
+      if (self.domElement && typeof self.domElement.releasePointerCapture === "function" && event && event.pointerId != null) {
+        try { self.domElement.releasePointerCapture(event.pointerId); } catch (err) { /* not captured */ }
+      }
+    }
+
+    function onMouseDown(event) {
+      if (sawPointer) return;
+      beginDrag(event);
+    }
+
+    function onMouseMove(event) {
+      if (sawPointer) return;
+      onPointerMove(event);
+    }
+
+    function onMouseUp(event) {
+      if (sawPointer) return;
+      onPointerUp(event);
+    }
+
+    function onWheel(event) {
+      if (event && typeof event.preventDefault === "function") event.preventDefault();
+      zoomBy(event ? event.deltaY || 0 : 0);
+    }
+
+    function onContextMenu(event) {
+      if (event && typeof event.preventDefault === "function") event.preventDefault();
+    }
+
+    if (domElement && typeof domElement.addEventListener === "function") {
+      domElement.addEventListener("pointerdown", onPointerDown);
+      domElement.addEventListener("pointermove", onPointerMove);
+      domElement.addEventListener("pointerup", onPointerUp);
+      domElement.addEventListener("pointercancel", onPointerUp);
+      domElement.addEventListener("mousedown", onMouseDown);
+      domElement.addEventListener("mousemove", onMouseMove);
+      domElement.addEventListener("mouseup", onMouseUp);
+      domElement.addEventListener("contextmenu", onContextMenu);
+      try {
+        domElement.addEventListener("wheel", onWheel, { passive: false });
+      } catch (err) {
+        domElement.addEventListener("wheel", onWheel);
+      }
+      if (domElement.style) domElement.style.touchAction = "none";
+    }
+
+    readSpherical();
+
+    this.update = function () {
+      var damp = self.enableDamping ? self.dampingFactor : 1;
+      if (!(damp > 0)) damp = 1;
+      if (damp > 1) damp = 1;
+      spherical.theta += rotateDelta.theta * damp;
+      spherical.phi += rotateDelta.phi * damp;
+      if (self.enableDamping) {
+        rotateDelta.theta *= (1 - damp);
+        rotateDelta.phi *= (1 - damp);
+      } else {
+        rotateDelta.theta = 0;
+        rotateDelta.phi = 0;
+      }
+      var zoomApplied = self.enableDamping ? zoomAccum * damp : zoomAccum;
+      spherical.radius *= Math.exp(zoomApplied * 0.0015);
+      zoomAccum = self.enableDamping ? zoomAccum - zoomApplied : 0;
+      var minD = self.minDistance > 0 ? self.minDistance : 0.01;
+      var maxD = self.maxDistance > minD ? self.maxDistance : Infinity;
+      if (spherical.radius < minD) spherical.radius = minD;
+      if (spherical.radius > maxD) spherical.radius = maxD;
+      if (spherical.phi < 0.01) spherical.phi = 0.01;
+      if (spherical.phi > Math.PI - 0.01) spherical.phi = Math.PI - 0.01;
+      self.target.x += panOffset.x * damp;
+      self.target.y += panOffset.y * damp;
+      self.target.z += panOffset.z * damp;
+      if (self.enableDamping) {
+        panOffset.x *= (1 - damp);
+        panOffset.y *= (1 - damp);
+        panOffset.z *= (1 - damp);
+      } else {
+        panOffset.x = 0;
+        panOffset.y = 0;
+        panOffset.z = 0;
+      }
+      var sinPhi = Math.sin(spherical.phi);
+      camera.position.set(
+        self.target.x + spherical.radius * sinPhi * Math.sin(spherical.theta),
+        self.target.y + spherical.radius * Math.cos(spherical.phi),
+        self.target.z + spherical.radius * sinPhi * Math.cos(spherical.theta)
+      );
+      if (typeof camera.lookAt === "function") camera.lookAt(self.target);
+    };
+  }
+
+  THREE.OrbitControls = OrbitControls;
+})(typeof window !== "undefined" ? window : globalThis);
+
+}
+</script>
+<style>
+:root{--bg:#0b1220;--panel:rgba(15,23,42,.86);--border:#1e293b;--muted:#94a3b8;--green:#22c55e;--amber:#fbbf24;--cyan:#22d3ee}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;overflow:hidden}
+#topbar{height:56px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;background:var(--panel);backdrop-filter:blur(12px);border-bottom:1px solid var(--border);position:relative;z-index:10}
+#topbar-left{display:flex;align-items:center;gap:12px}
+#title{font-weight:900;letter-spacing:.02em;font-size:14px}
+#envBadge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:rgba(251,191,36,.18);border:1px solid #fbbf24;color:#fde68a;font-size:11px;font-weight:800;letter-spacing:.08em}
+#envDot{width:7px;height:7px;border-radius:50%;background:#fbbf24;box-shadow:0 0 10px #fbbf24}
+#topbar-right{display:flex;align-items:center;gap:14px;font-size:11px;color:var(--muted)}
+#statusWrap{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:999px;background:rgba(15,23,42,.9);border:1px solid var(--border)}
+#statusDot{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 12px var(--green);transition:all .3s}
+#statusText{font-weight:700;letter-spacing:.06em}
+#main{display:flex;height:calc(100vh - 56px);overflow:hidden}
+#left{width:290px;min-width:290px;background:var(--panel);backdrop-filter:blur(12px);border-right:1px solid var(--border);overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+#center{flex:1;position:relative;background:radial-gradient(800px 600px at 50% 20%, rgba(251,191,36,.06), transparent), var(--bg);overflow:hidden}
+#right{width:400px;min-width:380px;background:var(--panel);backdrop-filter:blur(12px);border-left:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden}
+canvas{display:block;width:100%;height:100%}
+.panel{border:1px solid var(--border);border-radius:12px;background:rgba(15,23,42,.86);padding:10px 11px}
+.panel h4{margin:0 0 8px 0;font-size:10px;letter-spacing:.12em;color:#94a3b8;text-transform:uppercase}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;font-size:11px;font-weight:800;letter-spacing:.06em;border:1px solid var(--border)}
+.pill.dev{background:#1e293b;color:#475569;border-color:#334155}
+.pill.prod{background:#78350f;color:#fde68a;border-color:#fbbf24;box-shadow:0 0 12px rgba(251,191,36,.4)}
+.kv{display:flex;justify-content:space-between;font-size:11px;padding:3px 0;color:#cbd5e1}
+.kv span:last-child{color:#e2e8f0;font-weight:700}
+.sc-group{margin-bottom:10px}
+.sc-group-title{font-size:10px;letter-spacing:.12em;color:#7dd3fc;margin:10px 0 6px 0;font-weight:900}
+.sc-btn{width:100%;text-align:left;padding:8px 9px;border-radius:8px;border:1px solid #263449;background:rgba(15,23,42,.9);color:#e2e8f0;font-size:11px;line-height:1.25;cursor:pointer;transition:.15s;margin-bottom:6px;white-space:normal}
+.sc-btn:hover{border-color:#38bdf8;transform:translateY(-1px);background:rgba(30,41,59,.95)}
+.sc-btn.active{border-color:#22d3ee;box-shadow:0 0 0 1px #22d3ee, 0 0 14px rgba(34,211,238,.35);background:rgba(34,211,238,.12)}
+.sc-btn b{display:block;font-size:11px;margin-bottom:2px}
+.sc-btn i{font-style:normal;color:#94a3b8;font-size:10px}
+#customPrompt{width:100%;min-height:64px;resize:vertical;background:#0f172a;border:1px solid var(--border);border-radius:8px;color:#e2e8f0;padding:8px;font-size:11px;font-family:inherit}
+#runCustom{margin-top:6px;width:100%;padding:8px;border-radius:8px;border:1px solid #22d3ee;background:rgba(34,211,238,.15);color:#22d3ee;font-weight:800;font-size:11px;cursor:pointer;letter-spacing:.06em}
+#runCustom:hover{background:rgba(34,211,238,.28)}
+.toggle-row{display:flex;align-items:center;justify-content:space-between;padding:4px 0;font-size:11px}
+.toggle-row input{accent-color:#22d3ee}
+.legend-dot{width:10px;height:10px;border-radius:2px;display:inline-block;border:1px solid rgba(255,255,255,.15)}
+#centerOverlay{position:absolute;left:0;right:0;bottom:10px;display:flex;justify-content:center;pointer-events:none;z-index:2}
+#caption{pointer-events:auto;padding:6px 12px;border-radius:999px;background:rgba(15,23,42,.92);border:1px solid var(--border);font-size:10px;letter-spacing:.08em;color:#94a3b8}
+#caption b{color:#fde68a}
+#rightTop{padding:12px;border-bottom:1px solid var(--border)}
+#traceLog{height:300px;overflow-y:auto;background:#0f172a;border:1px solid var(--border);border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:4px;font-size:11px}
+.log-entry{display:flex;gap:8px;padding:4px 6px;border-left:3px solid #334155;background:rgba(15,23,42,.5);border-radius:0 6px 6px 0;line-height:1.35}
+.log-time{color:#64748b;min-width:44px;font-variant-numeric:tabular-nums}
+.log-msg{flex:1;word-break:break-word}
+#inspector{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+.ins-grid{display:grid;grid-template-columns:90px 1fr;gap:4px 8px;font-size:11px}
+.ins-grid .k{color:#94a3b8;font-size:10px;letter-spacing:.06em;text-transform:uppercase}
+.ins-grid .v{color:#e2e8f0;font-weight:600;word-break:break-word}
+#flowBox{padding:8px;border-radius:8px;background:#0f172a;border:1px solid var(--border);font-size:10.5px;color:#a5b4fc;line-height:1.4;word-break:break-word}
+#liveUrls{font-size:10px;color:#94a3b8;line-height:1.4}
+.url-line{padding:2px 0;display:flex;gap:6px;align-items:center}
+.url-dot{width:6px;height:6px;border-radius:50%;background:#334155}
+.url-dot.try{background:#fbbf24;box-shadow:0 0 8px #fbbf24}
+.url-dot.ok{background:#22d3ee;box-shadow:0 0 8px #22d3ee}
+.url-dot.fail{background:#334155}
+.mono{font-family:ui-monospace,monospace}
+#left::-webkit-scrollbar,#traceLog::-webkit-scrollbar,#inspector::-webkit-scrollbar{width:6px}
+#left::-webkit-scrollbar-thumb,#traceLog::-webkit-scrollbar-thumb,#inspector::-webkit-scrollbar-thumb{background:#1e293b;border-radius:999px}
+</style>
+</head>
+<body>
+<div id="topbar"><div id="topbar-left"><div id="title">JARVIS T2 BUILD PROD ONLY</div><div id="envBadge"><div id="envDot"></div>PROD</div><div style="font-size:10px;color:#64748b;letter-spacing:.06em">T2 · ISOLATION · LOCKED</div></div><div id="topbar-right"><div id="statusWrap"><div id="statusDot"></div><span id="statusText">SIMULATION</span></div><div class="mono" style="opacity:.7">env=prod · live records · read-only</div></div></div>
+<div id="main"><div id="left"><div class="panel"><h4>ENV / MODE</h4><div style="display:flex;gap:8px;margin-bottom:8px"><div class="pill dev">🔒 DEV LOCKED</div><div class="pill prod">PROD ACTIVE</div></div><div class="kv"><span>Mode</span><span>T2 ISOLATION</span></div><div class="kv"><span>Route</span><span>prod → prod</span></div><div class="kv"><span>Tunnel</span><span>18081</span></div><div class="kv"><span>Lock</span><span style="color:#fde68a">PROD-ONLY · LIVE</span></div></div><div class="panel"><h4>Status & Live URLs</h4><div class="kv"><span>Signal</span><span id="signalState" style="color:#4ade80">SIM ACTIVE</span></div><div id="liveUrls" style="margin-top:6px"></div><div style="margin-top:8px;font-size:10px;color:#64748b">Fetching /api/signal?env=prod cascade – offline → stays SIM</div></div><div class="panel" id="productsPanel"><h4>Product Scenarios · 10</h4><div id="scenarioList"></div><textarea id="customPrompt" placeholder="Custom prompt – e.g., Ingest fence repair log from North pasture and create 2 tasks..."></textarea><button id="runCustom">RUN CUSTOM PROMPT →</button></div><div class="panel"><h4>Layer Toggles</h4><div id="layerToggles"></div></div><div class="panel"><h4>Legend</h4><div style="font-size:10px;line-height:1.6;color:#94a3b8"><div><span class="legend-dot" style="background:#f8fafc"></span> apple – intent</div><div><span class="legend-dot" style="background:#fbbf24"></span> router – route</div><div><span class="legend-dot" style="background:#f0abfc"></span> openrouter – cloud 2s</div><div><span class="legend-dot" style="background:#34d399"></span> llamacpp – Metal 500ms</div><div><span class="legend-dot" style="background:#22d3ee"></span> llama – infer 1200ms</div><div><span class="legend-dot" style="background:#a78bfa"></span> mcp – tools 350-800ms</div><div><span class="legend-dot" style="background:#a5b4fc"></span> vector – 400-900ms</div><div><span class="legend-dot" style="background:#7dd3fc"></span> app – flash #34d399</div></div></div></div><div id="center"><div id="centerOverlay"><div id="caption"><b>PROD</b> live records · read-only · tunnel 18081 · intelmini.local</div></div></div><div id="right"><div id="rightTop"><h4 style="margin:0 0 8px 0;font-size:11px;letter-spacing:.14em;color:#e2e8f0">TRACE INSPECTOR – PROD</h4><div style="font-size:10px;color:#64748b;margin-bottom:6px;letter-spacing:.06em">LIVE TRACE LOG [MM:SS] – color-coded per layer – right-hand block</div><div id="traceLog"></div></div><div id="inspector"><div class="panel"><h4>Inspector Panel – Right Block (PROD)</h4><div class="ins-grid"><div class="k">Selected</div><div class="v" id="i-selected">—</div><div class="k">Model</div><div class="v" id="i-model">—</div><div class="k">Runtime</div><div class="v" id="i-runtime">—</div><div class="k">VRAM</div><div class="v" id="i-vram">—</div><div class="k">t/s</div><div class="v" id="i-tps">—</div><div class="k">LED</div><div class="v" id="i-led">idle #334155</div><div class="k">Tool</div><div class="v" id="i-tool">—</div><div class="k">Chunks</div><div class="v" id="i-chunks">—</div><div class="k">App</div><div class="v" id="i-app">—</div></div><div style="margin-top:10px"><div class="k" style="margin-bottom:4px">Last Prompt</div><div id="i-prompt" style="font-size:11px;color:#cbd5e1;background:#0f172a;border:1px solid var(--border);padding:8px;border-radius:8px;line-height:1.4">—</div></div><div style="margin-top:10px"><div class="k" style="margin-bottom:4px">Ranch OS Flow</div><div id="flowBox">apple → router → llamacpp → llama → mcp → vector → app</div></div></div></div></div></div>
+<script>
+(() => {
+const ENV='prod';const LIVE_URLS=["127.0.0.1:18081","100.85.36.72:8080","intelmini.local:8080","192.168.50.104:8080"];
+const LAYERS_DEF=[{id:'apple',label:'APPLE',color:'#f8fafc'},{id:'router',label:'ROUTER',color:'#fbbf24'},{id:'openrouter',label:'OPENROUTER',color:'#f0abfc'},{id:'llamacpp',label:'LLAMA.CPP',color:'#34d399'},{id:'llama',label:'LLAMA',color:'#22d3ee'},{id:'mcp',label:'MCP',color:'#a78bfa'},{id:'vector',label:'VECTOR',color:'#a5b4fc'},{id:'app',label:'APP',color:'#7dd3fc'},];
+const TOP_Y=4.5,GAP=0.92,BOX_W=3.2,BOX_H=0.16,BOX_D=1.8;const LED_IDLE='#334155',LED_ACTIVE='#22d3ee',LED_THINK='#fbbf24';
+const SCENARIOS=[{id:'lease',group:'PROPERTY MANAGER',title:'Lease',prompt:'Parse 12-page lease @ Oak Grove – extract terms: deposit $2k, pet clause no cats, 12-mo term, renewal auto.',isCloud:false,tools:['file.parse','vector.ingest','tasks.create'],chunks:42,tasks:3,model:'llama-3-8b-instruct',runtime:'Metal',vram:'4.8GB / 8GB',tps:'34.2',app:'Property OS → Lease IQ',flow:'apple → router(local) → llamacpp → llama → mcp(file.parse→vector.ingest→tasks.create) → vector(42) → app'},{id:'triage',group:'PROPERTY MANAGER',title:'Triage',prompt:'Tenant reports: AC leaking in Unit 4B + mold risk – urgency high, assign plumber + air quality check',isCloud:true,tools:['tasks.create','vector.ingest'],chunks:12,tasks:2,model:'gpt-4o + llama-3-8b',runtime:'Cloud+Metal',vram:'5.1GB / 8GB',tps:'42.1',app:'Maintenance Triage',flow:'apple → router(cloud) → openrouter(2s) → llamacpp → llama → mcp(tasks.create) → vector(12) → app'},{id:'rent',group:'PROPERTY MANAGER',title:'Rent',prompt:'Rent collection: Flag overdue Unit 2A ($1,850 – 8 days late), draft reminder with late fee, log payment intent',isCloud:false,tools:['finance.categorize','tasks.create'],chunks:8,tasks:1,model:'llama-3-8b',runtime:'Metal',vram:'4.6GB / 8GB',tps:'36.7',app:'Rent Ledger',flow:'apple → router(local) → llamacpp → llama → mcp(finance.categorize) → vector(8) → app'},{id:'tenant',group:'PROPERTY MANAGER',title:'Tenant',prompt:'Screen new applicant: credit 720, income 3x rent verified, background clear, employment verified',isCloud:false,tools:['file.parse','tasks.create'],chunks:18,tasks:2,model:'llama-3-8b',runtime:'Metal',vram:'4.9GB / 8GB',tps:'33.5',app:'Tenant Screen',flow:'apple → router(local) → llamacpp → llama → mcp(file.parse) → vector(18) → app'},{id:'handbook',group:'PROPERTY MANAGER',title:'Handbook 48p→127→12',prompt:'Ingest Ranch Employee Handbook 48p → 127 chunks → 12 tasks – onboarding, safety, cattle handling, equipment, emergency protocols',isCloud:false,tools:['file.parse','vector.ingest','tasks.create'],chunks:127,tasks:12,model:'llama-3-8b-instruct',runtime:'Metal',vram:'6.2GB / 8GB',tps:'28.4',app:'Handbook OS → 12 Tasks',flow:'apple → router(local) → llamacpp → llama → mcp(file.parse→vector.ingest→tasks.create) → vector(127) → app flash #34d399'},{id:'categorize',group:'FINANCE',title:'Categorize Tractor $482',prompt:'Categorize 3 receipts: Tractor Supply $482 (Equipment), Vet $220 (Livestock), Fuel $89 (Ops) → QuickBooks sync draft',isCloud:false,tools:['finance.categorize','vector.ingest'],chunks:3,tasks:1,model:'llama-3-8b',runtime:'Metal',vram:'4.4GB / 8GB',tps:'38.9',app:'Finance → QuickBooks',flow:'apple → router(local) → llamacpp → llama → mcp(finance.categorize) → vector(3) → app'},{id:'pl',group:'FINANCE',title:'P&L',prompt:'Generate May P&L: rentals $24.8k vs ranch ops $12.1k – 8% variance flagged in feed line, export CSV',isCloud:true,tools:['finance.categorize','vector.ingest','tasks.create'],chunks:64,tasks:3,model:'gpt-4o',runtime:'Cloud',vram:'—',tps:'52.3',app:'Finance P&L → CSV',flow:'apple → router(cloud) → openrouter → llamacpp → llama → mcp(finance.categorize) → vector(64) → app'},{id:'vet',group:'LIVESTOCK',title:'Vet Check Maple SA-104',prompt:'Vet Check Maple SA-104: temp 101.8F, weight 420lb, BCS 5, schedule deworm + hoof trim, log in herd record',isCloud:false,tools:['livestock.get','tasks.create'],chunks:6,tasks:1,model:'llama-3-8b',runtime:'Metal',vram:'4.7GB / 8GB',tps:'35.1',app:'Livestock → Health Log',flow:'apple → router(local) → llamacpp → llama → mcp(livestock.get) → vector(6) → app'},{id:'herd',group:'LIVESTOCK',title:'Herd 12',prompt:'Herd count 12 – reconcile pasture roster vs vet records, 1 missing tag (BR-09), flag for retag',isCloud:false,tools:['livestock.get','vector.ingest'],chunks:12,tasks:1,model:'llama-3-8b',runtime:'Metal',vram:'4.5GB / 8GB',tps:'37.2',app:'Herd Roster Reconcile',flow:'apple → router(local) → llamacpp → llama → mcp(livestock.get) → vector(12) → app'},{id:'pasture',group:'LIVESTOCK',title:'Pasture',prompt:'Pasture rotation: Move group B (6 head) to North-2, soil moisture 42%, regrowth 9 days, fence check',isCloud:false,tools:['livestock.get','tasks.create'],chunks:9,tasks:2,model:'llama-3-8b',runtime:'Metal',vram:'4.6GB / 8GB',tps:'36.0',app:'Pasture Rotation Planner',flow:'apple → router(local) → llamacpp → llama → mcp(livestock.get) → vector(9) → app'},];
+let scene,camera,renderer,controls,raycaster,mouse;let slabs=[],ledMeshes=[],slabsData=[];let particles,particlePos;let simRunning=false,simStart=0,activeLayerId=null;
+const statusDot=document.getElementById('statusDot'),statusText=document.getElementById('statusText'),signalState=document.getElementById('signalState'),traceLog=document.getElementById('traceLog');
+const iEls={selected:document.getElementById('i-selected'),model:document.getElementById('i-model'),runtime:document.getElementById('i-runtime'),vram:document.getElementById('i-vram'),tps:document.getElementById('i-tps'),led:document.getElementById('i-led'),tool:document.getElementById('i-tool'),chunks:document.getElementById('i-chunks'),app:document.getElementById('i-app'),prompt:document.getElementById('i-prompt'),flow:document.getElementById('flowBox'),};
+function sleep(ms){return new Promise(r=>setTimeout(r,ms));}
+function fmtTime(ms){const s=Math.floor(ms/1000);const m=Math.floor(s/60);const sec=s%60;return '['+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0')+']';}
+function setStatus(s){if(s==='SIM'){statusDot.style.background='#22c55e';statusDot.style.boxShadow='0 0 12px #22c55e';statusText.textContent='SIMULATION';signalState.textContent='SIM ACTIVE';signalState.style.color='#4ade80';}else if(s==='CONNECTING'){statusDot.style.background='#fbbf24';statusDot.style.boxShadow='0 0 12px #fbbf24';statusText.textContent='CONNECTING...';signalState.textContent='CONNECTING → /api/signal?env=prod';signalState.style.color='#fbbf24';}else if(s==='LIVE'){statusDot.style.background='#22d3ee';statusDot.style.boxShadow='0 0 14px #22d3ee';statusText.textContent='LIVE';signalState.textContent='LIVE CONNECTED';signalState.style.color='#22d3ee';}}
+function addLog(layerId,msg){const layer=LAYERS_DEF.find(l=>l.id===layerId);const elapsed=simRunning?(Date.now()-simStart):0;const div=document.createElement('div');div.className='log-entry';div.style.borderLeftColor=layer?layer.color:'#334155';const t=document.createElement('span');t.className='log-time';t.textContent=fmtTime(elapsed);const m=document.createElement('span');m.className='log-msg';m.textContent=msg;if(layer)m.style.color=layer.color;div.appendChild(t);div.appendChild(m);traceLog.appendChild(div);traceLog.scrollTop=traceLog.scrollHeight;if(traceLog.children.length>180)traceLog.removeChild(traceLog.firstChild);}
+function updateInspector(p){if(p.selected!==undefined)iEls.selected.textContent=p.selected||'—';if(p.model!==undefined)iEls.model.textContent=p.model;if(p.runtime!==undefined)iEls.runtime.textContent=p.runtime;if(p.vram!==undefined)iEls.vram.textContent=p.vram;if(p.tps!==undefined)iEls.tps.textContent=p.tps;if(p.led!==undefined)iEls.led.textContent=p.led;if(p.tool!==undefined)iEls.tool.textContent=p.tool;if(p.chunks!==undefined)iEls.chunks.textContent=p.chunks;if(p.app!==undefined)iEls.app.textContent=p.app;if(p.prompt!==undefined)iEls.prompt.textContent=p.prompt;if(p.flow!==undefined)iEls.flow.textContent=p.flow;}
+function initThree(){const center=document.getElementById('center');scene=new THREE.Scene();scene.fog=new THREE.Fog(0x0b1220,8,22);camera=new THREE.PerspectiveCamera(36,center.clientWidth/center.clientHeight,0.1,100);camera.position.set(5.2,2.2,6.2);renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.setSize(center.clientWidth,center.clientHeight);renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));renderer.setClearColor(0x0b1220,1);center.appendChild(renderer.domElement);controls=new THREE.OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.dampingFactor=0.08;controls.target.set(0,-0.3,0);controls.minDistance=2;controls.maxDistance=12;controls.maxPolarAngle=Math.PI*0.48;controls.minPolarAngle=Math.PI*0.12;controls.update();scene.add(new THREE.AmbientLight(0xffffff,0.75));const dir=new THREE.DirectionalLight(0xffffff,0.9);dir.position.set(5,8,4);scene.add(dir);const pLight=new THREE.PointLight(0x22d3ee,0.6,10);pLight.position.set(0,3,2);scene.add(pLight);LAYERS_DEF.forEach((def,idx)=>{const y=TOP_Y-idx*GAP;const geom=new THREE.BoxGeometry(BOX_W,BOX_H,BOX_D);const mat=new THREE.MeshStandardMaterial({color:def.color,emissive:def.color,emissiveIntensity:0.12,roughness:0.35,metalness:0.18});const mesh=new THREE.Mesh(geom,mat);mesh.position.set(0,y,0);mesh.userData={id:def.id,label:def.label,baseColor:def.color};scene.add(mesh);slabs.push(mesh);slabsData.push({id:def.id,y,mesh,mat});const ledGeom=new THREE.SphereGeometry(0.08,16,16);const ledMat=new THREE.MeshStandardMaterial({color:LED_IDLE,emissive:0x000000,emissiveIntensity:0});const ledMesh=new THREE.Mesh(ledGeom,ledMat);ledMesh.position.set(BOX_W/2-0.18,y+BOX_H/2-0.08,BOX_D/2-0.18);ledMesh.userData={id:def.id};scene.add(ledMesh);ledMeshes.push({id:def.id,mesh:ledMesh,mat:ledMat,state:'idle'});const light=new THREE.PointLight(def.color,0,2.5);light.position.set(0,y,0);light.userData={id:def.id,isSlabLight:true};scene.add(light);});const count=90;particlePos=new Float32Array(count*3);const vel=new Float32Array(count);for(let i=0;i<count;i++){particlePos[i*3]=(Math.random()-0.5)*BOX_W*0.9;particlePos[i*3+1]=TOP_Y+(Math.random()-0.5)*2;particlePos[i*3+2]=(Math.random()-0.5)*BOX_D*0.8;vel[i]=0.015+Math.random()*0.02;}const pGeom=new THREE.BufferGeometry();pGeom.setAttribute('position',new THREE.BufferAttribute(particlePos,3));const pMat=new THREE.PointsMaterial({size:0.09,color:0x22d3ee,transparent:true,opacity:0.85,blending:THREE.AdditiveBlending,depthWrite:false});particles=new THREE.Points(pGeom,pMat);particles.userData.vel=vel;scene.add(particles);raycaster=new THREE.Raycaster();mouse=new THREE.Vector2();renderer.domElement.addEventListener('click',onCanvasClick);window.addEventListener('resize',()=>{const w=center.clientWidth,h=center.clientHeight;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);});animate();}
+function onCanvasClick(e){const rect=renderer.domElement.getBoundingClientRect();mouse.x=((e.clientX-rect.left)/rect.width)*2-1;mouse.y=-((e.clientY-rect.top)/rect.height)*2+1;raycaster.setFromCamera(mouse,camera);const inter=raycaster.intersectObjects(slabs);if(inter.length){selectLayer(inter[0].object.userData.id);}}
+function selectLayer(id){const def=LAYERS_DEF.find(l=>l.id===id);const data=slabsData.find(s=>s.id===id);if(!def)return;updateInspector({selected:def.label+' ('+def.id+') y='+data.y.toFixed(1)});slabs.forEach(m=>{if(m.userData.id===id){m.material.emissiveIntensity=0.9;m.scale.set(1.03,1.03,1.03);}else{m.material.emissiveIntensity=0.12;m.scale.set(1,1,1);}});}
+function setLayerLedState(id,state){const entry=ledMeshes.find(l=>l.id===id);const slab=slabsData.find(s=>s.id===id);if(!entry)return;entry.state=state;const light=scene.children.find(c=>c.userData&&c.userData.id===id&&c.userData.isSlabLight);if(state==='idle'){entry.mat.color.set(LED_IDLE);entry.mat.emissive.set(0x000000);entry.mat.emissiveIntensity=0;if(slab)slab.mat.emissiveIntensity=0.12;if(light)light.intensity=0;}else if(state==='thinking'){entry.mat.color.set(LED_THINK);entry.mat.emissive.set(LED_THINK);entry.mat.emissiveIntensity=0.9;if(slab){slab.mat.emissive.set(slab.mesh.userData.baseColor);slab.mat.emissiveIntensity=0.45;}if(light){light.color.set(LED_THINK);light.intensity=0.9;}}else if(state==='active'){entry.mat.color.set(LED_ACTIVE);entry.mat.emissive.set(LED_ACTIVE);entry.mat.emissiveIntensity=1.15;if(slab){slab.mat.emissive.set(LED_ACTIVE);slab.mat.emissiveIntensity=0.85;}if(light){light.color.set(LED_ACTIVE);light.intensity=1.4;}}}
+function resetAllLeds(){LAYERS_DEF.forEach(d=>setLayerLedState(d.id,'idle'));slabs.forEach(m=>{m.scale.set(1,1,1);m.material.emissive.set(m.userData.baseColor);m.material.emissiveIntensity=0.12;});}
+let blink=0;function animate(){requestAnimationFrame(animate);blink+=0.06;ledMeshes.forEach(l=>{if(l.state==='thinking'){const b=0.5+0.5*Math.sin(blink*3);l.mat.emissiveIntensity=0.3+b*0.9;const slab=slabsData.find(s=>s.id===l.id);if(slab)slab.mat.emissiveIntensity=0.25+b*0.4;}});if(particles){const pos=particles.geometry.attributes.position.array;const vel=particles.userData.vel;for(let i=0;i<90;i++){pos[i*3+1]-=vel[i];if(pos[i*3+1]<-3.5){pos[i*3+1]=TOP_Y+1.5+Math.random();pos[i*3]=(Math.random()-0.5)*BOX_W*0.9;pos[i*3+2]=(Math.random()-0.5)*BOX_D*0.8;}}particles.geometry.attributes.position.needsUpdate=true;if(activeLayerId){const def=LAYERS_DEF.find(l=>l.id===activeLayerId);if(def)particles.material.color.set(def.color);}}controls.update();renderer.render(scene,camera);}
+async function runPhase(layerId,desc,dur,meta){activeLayerId=layerId;setLayerLedState(layerId,'thinking');addLog(layerId,`◍ ${layerId.toUpperCase()} ${desc} – ${dur}ms`);updateInspector({selected:layerId.toUpperCase(),tool:meta.tool||'—',led:'thinking '+LED_THINK});await sleep(Math.floor(dur*0.45));setLayerLedState(layerId,'active');updateInspector({led:'active '+LED_ACTIVE});await sleep(Math.floor(dur*0.55));if(layerId!=='app')setLayerLedState(layerId,'idle');}
+async function buildRun(scenario){if(simRunning)return;simRunning=true;simStart=Date.now();activeLayerId=null;resetAllLeds();traceLog.innerHTML='';document.querySelectorAll('.sc-btn').forEach(b=>b.classList.remove('active'));const btn=document.getElementById('btn-'+scenario.id);if(btn)btn.classList.add('active');updateInspector({selected:scenario.group+' → '+scenario.title,model:scenario.model,runtime:scenario.runtime,vram:scenario.vram,tps:scenario.tps,led:'thinking',tool:'—',chunks:scenario.chunks+' chunks / '+scenario.tasks+' tasks',app:scenario.app,prompt:scenario.prompt,flow:scenario.flow});addLog('apple',`▶ START ${scenario.id.toUpperCase()} [${scenario.group}] – ${scenario.prompt.slice(0,88)}`);await runPhase('apple','intent parse "'+scenario.title+'"',200,{tool:'intent.detect'});await runPhase('router',`route local vs cloud → ${scenario.isCloud?'cloud':'local'} (T2 isolation prod→prod)`,300,{tool:'route.decide'});if(scenario.isCloud){await runPhase('openrouter','dispatch cloud inference via openrouter 2000ms',2000,{tool:'openrouter.dispatch'});updateInspector({model:scenario.model+' (cloud)',tool:'openrouter.dispatch'});}await runPhase('llamacpp','Metal load model '+scenario.model+' – '+scenario.vram,500,{tool:'metal.init'});await runPhase('llama','inference '+scenario.tps+' t/s',1200,{tool:'llama.infer'});for(const tool of scenario.tools){const dur=350+Math.random()*450;await runPhase('mcp',`tool ${tool} – ${scenario.chunks} chunks`,dur,{tool});updateInspector({tool:tool});}const vDur=400+Math.random()*500;await runPhase('vector',`vector upsert ${scenario.chunks} chunks → search index`,vDur,{tool:'vector.upsert'});activeLayerId='app';setLayerLedState('app','active');addLog('app',`◍ APP flash #34d399 – ${scenario.app} – ${scenario.tasks} tasks`);const appData=slabsData.find(s=>s.id==='app');if(appData){if(scenario.id==='handbook'){appData.mat.emissive.set('#34d399');appData.mat.emissiveIntensity=1.6;}else{appData.mat.emissive.set('#7dd3fc');appData.mat.emissiveIntensity=1.2;}}updateInspector({led:'active #22d3ee → flash #34d399',tool:'app.render',app:scenario.app+' · #34d399 flash'});await sleep(300);addLog('app',`✓ COMPLETE ${scenario.id.toUpperCase()} → ${scenario.app} · ${scenario.tasks} tasks`);setTimeout(()=>{if(appData){appData.mat.emissive.set(appData.mesh.userData.baseColor);appData.mat.emissiveIntensity=0.12;}setLayerLedState('app','idle');activeLayerId=null;simRunning=false;},500);simRunning=false;activeLayerId=null;}
+function renderScenarioList(){const list=document.getElementById('scenarioList');const groups={};SCENARIOS.forEach(s=>{if(!groups[s.group])groups[s.group]=[];groups[s.group].push(s);});Object.keys(groups).forEach(gName=>{const gt=document.createElement('div');gt.className='sc-group-title';gt.textContent=gName;list.appendChild(gt);groups[gName].forEach(s=>{const b=document.createElement('button');b.className='sc-btn';b.id='btn-'+s.id;const cloud=s.isCloud?'☁︎ cloud · ':'⚡ local · ';b.innerHTML=`<b>${s.title}</b><i>${cloud}${s.chunks}ch / ${s.tasks}tasks · ${s.model}</i>`;b.addEventListener('click',()=>buildRun(s));list.appendChild(b);});});}
+function renderLayerToggles(){const cont=document.getElementById('layerToggles');LAYERS_DEF.forEach(def=>{const row=document.createElement('label');row.className='toggle-row';row.innerHTML=`<span style="display:flex;align-items:center;gap:6px"><span class="legend-dot" style="background:${def.color}"></span>${def.label.toLowerCase()}</span><input type="checkbox" checked data-layer="${def.id}">`;const cb=row.querySelector('input');cb.addEventListener('change',e=>{const d=slabsData.find(s=>s.id===e.target.dataset.layer);const led=ledMeshes.find(l=>l.id===e.target.dataset.layer);if(d)d.mesh.visible=e.target.checked;if(led)led.mesh.visible=e.target.checked;const light=scene.children.find(c=>c.userData&&c.userData.id===e.target.dataset.layer&&c.userData.isSlabLight);if(light)light.visible=e.target.checked;});cont.appendChild(row);});}
+async function tryLiveCascade(){setStatus('CONNECTING');const urlCont=document.getElementById('liveUrls');urlCont.innerHTML='';LIVE_URLS.forEach(h=>{const line=document.createElement('div');line.className='url-line';line.innerHTML=`<div class="url-dot" id="dot-${h}"></div><span class="mono">${h}/api/signal?env=prod</span>`;urlCont.appendChild(line);});for(const host of LIVE_URLS){const dot=document.getElementById('dot-'+host);if(dot)dot.className='url-dot try';addLog('router',`⟳ TRY LIVE ${host}/api/signal?env=prod`);try{const c=new AbortController();const tm=setTimeout(()=>c.abort(),1200);const res=await fetch(`http://${host}/api/signal?env=prod`,{signal:c.signal,mode:'cors'});clearTimeout(tm);if(res.ok){if(dot)dot.className='url-dot ok';addLog('openrouter',`✓ LIVE CONNECTED ${host} – ${res.status}`);setStatus('LIVE');return;}else{if(dot)dot.className='url-dot fail';addLog('router',`✗ ${host} HTTP ${res.status}`);}}catch(err){if(dot)dot.className='url-dot fail';addLog('router',`✗ ${host} fail ${err.name||'timeout'} – staying SIM`);}await sleep(250);}setStatus('SIM');addLog('apple',`⌁ SIM ACTIVE – live records, read-only – PROD ONLY`);}
+function initCustom(){document.getElementById('runCustom').addEventListener('click',()=>{const txt=document.getElementById('customPrompt').value.trim();if(!txt)return;const isCloud=/cloud|gpt|openrouter|external/i.test(txt)||txt.length>80;const sc={id:'custom_'+Date.now(),group:'CUSTOM',title:txt.slice(0,22),prompt:txt,isCloud,tools:['file.parse','vector.ingest','tasks.create'],chunks:Math.floor(Math.random()*40)+4,tasks:1+Math.floor(Math.random()*3),model:isCloud?'gpt-4o + llama-3-8b':'llama-3-8b',runtime:isCloud?'Cloud+Metal':'Metal',vram:(4+Math.random()).toFixed(1)+'GB / 8GB',tps:(28+Math.random()*24).toFixed(1),app:'Custom → App',flow:'apple → router('+(isCloud?'cloud':'local')+') → '+(isCloud?'openrouter → ':'')+'llamacpp → llama → mcp → vector → app'};buildRun(sc);});}
+window.addEventListener('DOMContentLoaded',()=>{initThree();renderScenarioList();renderLayerToggles();initCustom();setStatus('SIM');tryLiveCascade();setTimeout(()=>{const hb=SCENARIOS.find(s=>s.id==='handbook');if(hb)buildRun(hb);},300);});
+})();
+</script>
+</body>
+</html>

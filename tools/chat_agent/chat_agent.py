@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
 
 from tools.security.allowlist import _append_chain
 from tools.security.allowlist import _is_allowed_host as _central_allowed_host
+from tools.security.allowlist import _is_loopback_only
 from tools.security.allowlist import _notify_sentinel
 
 ENV_FILE = Path("/home/gravesab/.openclaw/credentials/chat-agent.env")
@@ -170,7 +171,24 @@ DB = {
     "user": os.environ.get("OPENCLAW_DB_USER", "openclaw"),
     "password": os.environ.get("OPENCLAW_DB_PASSWORD", ""),
 }
-r = redis.Redis(host="127.0.0.1", port=6379, decode_responses=True)
+REDIS_HOST = os.environ.get("OPENCLAW_REDIS_HOST", "127.0.0.1")
+REDIS_PORT = int(os.environ.get("OPENCLAW_REDIS_PORT", "6379"))
+REDIS_TIMEOUT_SECONDS = max(0.1, float(os.environ.get("RANCH_REDIS_TIMEOUT", "2.0")))
+
+
+def _build_redis_client():
+    if not _is_loopback_only(REDIS_HOST) or not _is_allowed_host(REDIS_HOST):
+        return None
+    return redis.Redis(
+        host=REDIS_HOST,
+        port=REDIS_PORT,
+        decode_responses=True,
+        socket_connect_timeout=REDIS_TIMEOUT_SECONDS,
+        socket_timeout=REDIS_TIMEOUT_SECONDS,
+    )
+
+
+r = _build_redis_client()
 
 
 def cmd(command: list[str]) -> str:
@@ -190,20 +208,41 @@ def embed(text):
     return response.json()["embedding"]
 
 
-def _memory_frozen() -> bool:
+def _redis_flag_fail_closed(key: str, *, label: str) -> bool:
+    """Read a Redis security flag; only explicit clear values (None, '0', b'0') stay open."""
+    if r is None:
+        print(f"[SECURITY] {label} check failed closed (redis unavailable)", file=sys.stderr)
+        return True
     try:
-        return r.get("openclaw:security:freeze_memory") == "1"
-    except Exception:
+        value = r.get(key)
+    except Exception as exc:
+        print(
+            f"[SECURITY] {label} check failed closed ({type(exc).__name__})",
+            file=sys.stderr,
+        )
+        return True
+    if value is None or value == "0" or value == b"0":
         return False
+    if value == "1" or value == b"1":
+        return True
+    print(f"[SECURITY] {label} check failed closed (unexpected value)", file=sys.stderr)
+    return True
+
+
+def _memory_frozen() -> bool:
+    return _redis_flag_fail_closed("openclaw:security:freeze_memory", label="memory freeze")
 
 
 def save_memory(question, answer, injection_score=0.0):
+    if _service_quarantined("chat_agent"):
+        print("[EJECT] not saving memory: service quarantined", file=sys.stderr)
+        return False
     if _memory_frozen():
         print("[EJECT] memory writes are frozen", file=sys.stderr)
-        return
+        return False
     if injection_score > DETECTOR_THRESHOLD:
         print(f"[EJECT] not saving memory score {injection_score}", file=sys.stderr)
-        return
+        return False
     safe_q = sanitize_text(question, 1000)
     safe_a = sanitize_text(answer, 2000)
     combined = f"USER QUESTION:\n{safe_q}\n\nCHAT RESPONSE:\n{safe_a}"
@@ -217,9 +256,12 @@ def save_memory(question, answer, injection_score=0.0):
     conn.commit()
     cur.close()
     conn.close()
+    return True
 
 
 def recent_events(limit=10):
+    if r is None:
+        return ""
     raw = r.lrange("openclaw:events", 0, limit)
     events = []
     for item in raw:
@@ -259,10 +301,11 @@ def safe_context(name, function):
 def _service_quarantined(service: str) -> bool:
     if os.environ.get("RANCH_SENTINEL_ENABLED", "0") != "1":
         return False
-    try:
-        return r.get(f"openclaw:security:quarantined:{service}") == "1"
-    except Exception:
-        return False
+    # Enabled quarantine checks fail closed on missing/unhealthy Redis.
+    return _redis_flag_fail_closed(
+        f"openclaw:security:quarantined:{service}",
+        label=f"quarantine:{service}",
+    )
 
 
 def ask_llm(question):
@@ -311,6 +354,12 @@ Answer directly, concisely. Do not invent status.'''
 
 
 def publish(answer):
+    if _service_quarantined("chat_agent"):
+        print("[SECURITY] skipping publish: service quarantined", file=sys.stderr)
+        return False
+    if r is None:
+        print("[SECURITY] skipping publish: redis unavailable", file=sys.stderr)
+        return False
     event = {
         "timestamp": datetime.now().isoformat(),
         "agent": "ChatAgent",
@@ -318,6 +367,7 @@ def publish(answer):
         "message": answer,
     }
     r.lpush("openclaw:events", json.dumps(event))
+    return True
 
 
 def main():

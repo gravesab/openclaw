@@ -314,6 +314,32 @@ final class RanchOSFinanceReportTests: XCTestCase {
     }
 
     @MainActor
+    func testCostReportExcludesIncomeAndPaymentsFromUnallocated() throws {
+        let store = try tempStore()
+        let bank = try XCTUnwrap(store.createAccount(name: "Prairie Bank", kind: .bank))
+        let card = try XCTUnwrap(store.createAccount(name: "Apple Card", kind: .creditCard))
+        let bankCSV = """
+        Posted Date,Memo,Amount
+        07/02/2026,CATTLE SALE DEPOSIT,500.00
+        07/03/2026,FEED STORE,-40.00
+        """
+        let cardCSV = """
+        Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By
+        07/05/2026,07/05/2026,Payment,Payment,Payment,payment,-100.00,Sam
+        07/06/2026,07/06/2026,Supplies,Prairie Farm Store,Feed,purchase,25.00,Sam
+        """
+        _ = store.ingest(fileName: "bank.csv", bytes: Data(bankCSV.utf8), source: bank.name, accountID: bank.id)
+        _ = store.ingest(fileName: "card.csv", bytes: Data(cardCSV.utf8), source: card.name, accountID: card.id)
+
+        let summary = store.summaryReport(month: july, account: .all)
+        let costs = store.costReport(month: july, account: .all)
+        XCTAssertEqual(summary.income, 600)
+        XCTAssertEqual(summary.expenses, 65)
+        XCTAssertTrue(costs.targets.isEmpty)
+        XCTAssertEqual(costs.unallocated, 65)
+    }
+
+    @MainActor
     func testTrendUsesEachMonthSummaryOldestFirst() throws {
         let store = try tempStore()
         let card = try XCTUnwrap(store.createAccount(name: "Apple Card", kind: .creditCard))

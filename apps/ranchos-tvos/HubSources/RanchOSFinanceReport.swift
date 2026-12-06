@@ -365,13 +365,18 @@ extension RanchOSFinanceStore {
             }
     }
 
-    /// Cost by thing for transactions kept in this month and account filter.
+    /// Cost by thing for expense transactions kept in this month and account filter.
+    /// Income, deposits, and card payments are excluded so unallocated matches
+    /// expenses left without a target.
     func costReport(
         month: RanchOSFinanceReadyMonth, account: RanchOSFinanceChartAccountFilter
     ) -> RanchOSFinanceCostReport {
-        let included = Set(
-            ledger.charges.filter { reportIncludes($0, month: month, account: account) && !$0.isDuplicate }
-                .map(\.id))
+        let expenses = ledger.charges.filter {
+            reportIncludes($0, month: month, account: account)
+                && !$0.isDuplicate
+                && chartValue($0, money: .expenses) > 0
+        }
+        let included = Set(expenses.map(\.id))
         var totals: [String: RanchOSFinanceCostTargetLine] = [:]
         for use in ledger.uses where included.contains(use.chargeID) {
             let key = use.kind.rawValue + ":" + use.recordID
@@ -384,8 +389,10 @@ extension RanchOSFinanceStore {
                     total: RanchOSFinanceMoney.roundedCents(use.amount))
             }
         }
-        let unallocated = included.reduce(Decimal(0)) { partial, chargeID in
-            partial + unallocatedAmount(chargeID: chargeID)
+        let unallocated = expenses.reduce(Decimal(0)) { partial, charge in
+            let expense = RanchOSFinanceMoney.roundedCents(chartValue(charge, money: .expenses))
+            let remaining = expense - allocatedAmount(chargeID: charge.id)
+            return partial + (remaining > 0 ? remaining : 0)
         }
         let lines = totals.values.sorted { lhs, rhs in
             let order = lhs.name.localizedStandardCompare(rhs.name)

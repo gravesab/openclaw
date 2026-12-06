@@ -128,7 +128,9 @@ struct RanchOSFinanceReportsPage: View {
                             alignment: .leading,
                             spacing: 20
                         ) {
-                            categoryChart(report)
+                            if !report.categories.isEmpty {
+                                categoryChart(report)
+                            }
                             trendChart(trend, monthLabel: report.month.label)
                             categories(report)
                             groups(report)
@@ -690,6 +692,8 @@ struct RanchOSFinanceReportsPage: View {
     private func handleSnapshotImport(_ result: Result<[URL], Error>) {
         switch result {
         case .failure(let error):
+            if error is CancellationError { return }
+            if let cocoa = error as? CocoaError, cocoa.code == .userCancelled { return }
             snapshotMessage = "Snapshot could not be opened: \(error.localizedDescription)"
         case .success(let urls):
             guard let url = urls.first else { return }

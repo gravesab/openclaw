@@ -879,7 +879,7 @@ extension RanchOSFinanceStore {
 
     /// Card and loan statements treat a positive amount as money out. A bank
     /// statement treats a negative amount as money out. Income is the other direction.
-    private func chartValue(_ charge: RanchOSFinanceCharge, money: RanchOSFinanceChartMoney) -> Decimal {
+    func chartValue(_ charge: RanchOSFinanceCharge, money: RanchOSFinanceChartMoney) -> Decimal {
         guard let amount = RanchOSFinanceCSV.parseAmount(charge.amountText) else { return 0 }
         let spent = moneyOutIsPositive(fileID: charge.fileID) ? amount : -amount
         switch money {

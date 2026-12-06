@@ -145,6 +145,7 @@ targets:
     type: application
     platform: tvOS
     sources:
+      # RanchOSTVFinanceReportView.swift lives in HubSources and is hand-added in the pbxproj.
       - path: HubSources
         excludes:
           - RanchOSLivestockBrowserView.swift
@@ -251,6 +252,7 @@ targets:
       - path: HubTests/RanchOSPeopleStoreTests.swift
       - path: HubSources/RanchOSHubModel.swift
       - path: HubSources/RanchOSRuntimeEnvironment.swift
+      - path: HubSources/RanchOSDevIdentityBadge.swift
       - path: HubSources/RanchOSLivestockConnection.swift
       - path: HubSources/RanchOSLivestockStore.swift
       - path: HubSources/RanchOSLivestockBrowserModel.swift

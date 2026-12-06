@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 import UniformTypeIdentifiers
 #if os(iOS)
@@ -33,7 +34,7 @@ struct RanchOSFinancePhoneSummary: View {
     }
 
     private var summaryBanner: some View {
-        Text("Monthly summary. Accounts, categories, and statements stay on the Mac and iPad.")
+        Text("Monthly summary on this iPhone. Accounts, categories, and statements are added on the Mac and iPad.")
             .font(.footnote)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,22 +58,26 @@ struct RanchOSFinanceReportsPage: View {
     @State private var openCategoryIDs: Set<UUID> = []
     @State private var exporting = false
     @State private var exportMessage: String?
+    @State private var exportingSnapshot = false
+    @State private var importingSnapshot = false
+    @State private var importedSnapshot: RanchOSFinanceReportSnapshot?
+    @State private var importedSnapshotName: String?
+    @State private var snapshotMessage: String?
+    @Environment(\.horizontalSizeClass) private var reportWidth
 
-    /// Menu pickers fit the iPhone. Apple TV keeps the focus picker.
+    /// Menu pickers fit a touch screen. The Mac keeps its popup picker.
     private var usesMenuPickers: Bool {
 #if os(iOS)
-        UIDevice.current.userInterfaceIdiom == .phone
+        true
 #else
         false
 #endif
     }
 
-    /// iPhone and Apple TV use the same stacked summary. Mac and iPad keep one line.
+    /// Compact width stacks each line. Regular width, including iPad and Mac, uses columns.
     private var usesStackedSummary: Bool {
-#if os(tvOS)
-        true
-#elseif os(iOS)
-        UIDevice.current.userInterfaceIdiom == .phone
+#if os(iOS)
+        reportWidth == .compact
 #else
         false
 #endif
@@ -85,21 +90,68 @@ struct RanchOSFinanceReportsPage: View {
     }
 
     var body: some View {
+        let activeSnapshot: RanchOSFinanceReportSnapshot? = importedSnapshot
+            ?? selectedMonth.map { store.reportSnapshot(month: $0, account: account) }
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                filters
-                if let month = selectedMonth {
-                    let report = store.summaryReport(month: month, account: account)
-                    summary(report)
-                    categories(report)
-                    groups(report)
-                    lastYear(report)
-                    export(report)
+                if importedSnapshot != nil {
+                    importedSnapshotBanner
                 } else {
-                    Text(store.ledger.charges.isEmpty
-                        ? "No transactions yet. Reports appear after the first statement comes in."
-                        : "No transactions for this account.")
+                    filters
+                }
+                if let snapshotMessage {
+                    Text(snapshotMessage)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+                if let snapshot = activeSnapshot {
+                    let report = snapshot.summary
+                    let loans = snapshot.loans
+                    let costs = snapshot.costs
+                    let trend = snapshot.trend
+                    if usesStackedSummary {
+                        summary(report)
+                        categoryChart(report)
+                        categories(report)
+                        trendChart(trend, monthLabel: report.month.label)
+                        groups(report)
+                        lastYear(report)
+                        loansSection(loans)
+                        costsSection(costs)
+                    } else {
+                        summary(report)
+                        LazyVGrid(
+                            columns: [
+                                GridItem(.flexible(), alignment: .top),
+                                GridItem(.flexible(), alignment: .top),
+                            ],
+                            alignment: .leading,
+                            spacing: 20
+                        ) {
+                            categoryChart(report)
+                            trendChart(trend, monthLabel: report.month.label)
+                            categories(report)
+                            groups(report)
+                            lastYear(report)
+                            loansSection(loans)
+                            costsSection(costs)
+                        }
+                    }
+                    export(snapshot)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(store.ledger.charges.isEmpty
+                            ? "No transactions yet. Reports appear after the first statement comes in, or open a read-only snapshot exported from a Mac or iPad."
+                            : "No transactions for this account.")
+                            .foregroundStyle(.secondary)
+#if !os(tvOS)
+                        Button("Open snapshot JSON") {
+                            snapshotMessage = nil
+                            importingSnapshot = true
+                        }
+                        .buttonStyle(.bordered)
+#endif
+                    }
                 }
             }
             .padding(20)
@@ -108,6 +160,47 @@ struct RanchOSFinanceReportsPage: View {
         .onAppear { store.reloadFromDisk() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { store.reloadFromDisk() }
+        }
+#if !os(tvOS)
+        .fileImporter(
+            isPresented: $importingSnapshot,
+            allowedContentTypes: [.json],
+            allowsMultipleSelection: false
+        ) { result in
+            handleSnapshotImport(result)
+        }
+#endif
+    }
+
+    private var importedSnapshotBanner: some View {
+        RanchOSFinanceChartBox("Read-only snapshot") {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(
+                    importedSnapshotName.map { "Viewing read-only snapshot · \($0)" }
+                        ?? "Viewing read-only snapshot",
+                    systemImage: "lock.doc")
+                    .font(.subheadline.weight(.medium))
+                Text("This snapshot is read only and does not modify the local ledger on this device.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    Button("Close snapshot") {
+                        importedSnapshot = nil
+                        importedSnapshotName = nil
+                        openCategoryIDs = []
+                        snapshotMessage = nil
+                    }
+                    .buttonStyle(.bordered)
+#if !os(tvOS)
+                    Button("Open another snapshot") {
+                        snapshotMessage = nil
+                        importingSnapshot = true
+                    }
+                    .buttonStyle(.bordered)
+#endif
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -140,6 +233,14 @@ struct RanchOSFinanceReportsPage: View {
                 Text("Opens on the latest month. Totals include every transaction kept for that month, through the newest one.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+#if !os(tvOS)
+                Button("Open snapshot JSON") {
+                    snapshotMessage = nil
+                    importingSnapshot = true
+                }
+                .buttonStyle(.bordered)
+                .font(.caption)
+#endif
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -370,10 +471,160 @@ struct RanchOSFinanceReportsPage: View {
     }
 
     @ViewBuilder
-    private func export(_ report: RanchOSFinanceSummaryReport) -> some View {
+    private func categoryChart(_ report: RanchOSFinanceSummaryReport) -> some View {
+        if report.categories.isEmpty {
+            EmptyView()
+        } else {
+            RanchOSFinanceChartBox("Category chart") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Chart(report.categories) { category in
+                        BarMark(
+                            x: .value("Expenses", chartDouble(category.total)),
+                            y: .value("Category", category.name))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .frame(minHeight: usesStackedSummary ? 160 : 220)
+                    .accessibilityLabel("Bar chart of expenses by category for \(report.month.label)")
+                    Text("Bar lengths follow the category totals. The amounts in the list are the report.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func trendChart(_ trend: [RanchOSFinanceTrendMonth], monthLabel: String) -> some View {
+        RanchOSFinanceChartBox("Income and expenses") {
+            VStack(alignment: .leading, spacing: 8) {
+                if trend.isEmpty {
+                    Text("No months to chart yet.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Chart(trendPoints(trend)) { point in
+                        BarMark(
+                            x: .value("Month", point.month),
+                            y: .value("Amount", point.amount))
+                            .foregroundStyle(by: .value("Series", point.series))
+                            .position(by: .value("Series", point.series))
+                    }
+                    .frame(minHeight: usesStackedSummary ? 160 : 220)
+                    .accessibilityLabel("Income and expenses by month, through \(monthLabel)")
+                    Text("Each month uses the same income and expenses as its summary.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func loansSection(_ loans: [RanchOSFinanceLoanBalanceLine]) -> some View {
+        RanchOSFinanceChartBox("Loan balances") {
+            VStack(alignment: .leading, spacing: 8) {
+                if loans.isEmpty {
+                    Text(usesStackedSummary
+                        ? "No loan payoff is saved for this account filter."
+                        : "No loan payoff is saved for this account filter. A payoff is entered on Accounts.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(loans) { loan in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(loan.name)
+                            .font(.subheadline.weight(.medium))
+                        if let purpose = loan.purpose, !purpose.isEmpty {
+                            Text(purpose)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let amount = loan.latestAmount, let date = loan.latestDate {
+                            Text("Payoff \(RanchOSFinanceMoney.dollarsAndCents(amount)) as of \(RanchOSFinanceDates.display(date))")
+                                .font(.subheadline)
+                                .monospacedDigit()
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("No payoff saved.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(Array(loan.history.enumerated()), id: \.offset) { _, point in
+                            if let decline = point.declineToNewer {
+                                Text(payoffDeclineLine(point: point, decline: decline))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                }
+                Text("Payoff amounts are the dated snapshots already saved. A missing date is left blank.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func costsSection(_ costs: RanchOSFinanceCostReport) -> some View {
+        RanchOSFinanceChartBox("Cost by thing") {
+            VStack(alignment: .leading, spacing: 8) {
+                if costs.targets.isEmpty {
+                    Text("Nothing is linked to equipment, a property asset, an operation, or the household this month.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(costs.targets) { target in
+                    reportLine(
+                        "\(target.name) · \(target.kind.label)",
+                        value: RanchOSFinanceMoney.format(target.total))
+                }
+                reportLine("Unallocated", value: RanchOSFinanceMoney.format(costs.unallocated))
+                Text(RanchOSFinanceCostReport.scopeNote)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func payoffDeclineLine(point: RanchOSFinanceLoanPayoffPoint, decline: Decimal) -> String {
+        let dated = "\(RanchOSFinanceDates.display(point.date)): \(RanchOSFinanceMoney.dollarsAndCents(point.amount))"
+        if decline > 0 {
+            return "\(dated), then down \(RanchOSFinanceMoney.dollarsAndCents(decline))"
+        }
+        if decline < 0 {
+            return "\(dated), then up \(RanchOSFinanceMoney.dollarsAndCents(-decline))"
+        }
+        return "\(dated), then unchanged"
+    }
+
+    private func trendPoints(_ trend: [RanchOSFinanceTrendMonth]) -> [RanchOSFinanceTrendChartPoint] {
+        trend.flatMap { month in
+            [
+                RanchOSFinanceTrendChartPoint(month: month.label, series: "Income", amount: chartDouble(month.income)),
+                RanchOSFinanceTrendChartPoint(month: month.label, series: "Expenses", amount: chartDouble(month.expenses)),
+            ]
+        }
+    }
+
+    private func chartDouble(_ value: Decimal) -> Double {
+        NSDecimalNumber(decimal: value).doubleValue
+    }
+
+    @ViewBuilder
+    private func export(_ snapshot: RanchOSFinanceReportSnapshot) -> some View {
+        let report = snapshot.summary
 #if os(tvOS)
         RanchOSFinanceChartBox("Export") {
-            Text("Export the CSV from the Mac or iPad.")
+            Text("Export the CSV or snapshot from the Mac or iPad.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -381,12 +632,22 @@ struct RanchOSFinanceReportsPage: View {
 #elseif !os(tvOS)
         RanchOSFinanceChartBox("Export") {
             VStack(alignment: .leading, spacing: 8) {
-                Button("Export CSV") {
-                    exportMessage = nil
-                    exporting = true
+                HStack(spacing: 12) {
+                    Button("Export CSV") {
+                        exportMessage = nil
+                        exporting = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("Export snapshot JSON") {
+                        exportMessage = nil
+                        exportingSnapshot = true
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.borderedProminent)
-                Text("Writes this month's report as a CSV file. Opens in Numbers or any spreadsheet.")
+                ShareLink(item: RanchOSFinanceReportCSV.text(report)) {
+                    Label("Share CSV", systemImage: "square.and.arrow.up")
+                }
+                Text("Writes this month's report as a CSV file (version 1 columns unchanged) or a read-only JSON snapshot for another Apple device without raw statements or credentials.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let exportMessage {
@@ -409,8 +670,52 @@ struct RanchOSFinanceReportsPage: View {
                 exportMessage = "Export did not finish: \(error.localizedDescription)"
             }
         }
+        .fileExporter(
+            isPresented: $exportingSnapshot,
+            document: RanchOSFinanceSnapshotDocument(data: (try? RanchOSFinanceReportSnapshot.jsonData(snapshot)) ?? Data()),
+            contentType: .json,
+            defaultFilename: RanchOSFinanceReportSnapshot.fileName(snapshot)
+        ) { result in
+            switch result {
+            case .success(let url):
+                exportMessage = "Exported snapshot \(url.lastPathComponent)."
+            case .failure(let error):
+                exportMessage = "Snapshot export did not finish: \(error.localizedDescription)"
+            }
+        }
 #endif
     }
+
+#if !os(tvOS)
+    private func handleSnapshotImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            snapshotMessage = "Snapshot could not be opened: \(error.localizedDescription)"
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessed { url.stopAccessingSecurityScopedResource() }
+            }
+            do {
+                let loaded = try RanchOSFinanceReportSnapshot.load(from: url)
+                importedSnapshot = loaded
+                importedSnapshotName = url.lastPathComponent
+                openCategoryIDs = []
+                snapshotMessage = nil
+            } catch {
+                snapshotMessage = "Snapshot rejected: \(error.localizedDescription)"
+            }
+        }
+    }
+#endif
+}
+
+private struct RanchOSFinanceTrendChartPoint: Identifiable {
+    var month: String
+    var series: String
+    var amount: Double
+    var id: String { month + ":" + series }
 }
 
 private extension View {
@@ -443,6 +748,27 @@ struct RanchOSFinanceReportDocument: FileDocument {
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: Data(text.utf8))
+    }
+}
+
+struct RanchOSFinanceSnapshotDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+
+    var data: Data
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let bytes = configuration.file.regularFileContents else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        data = bytes
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
     }
 }
 #endif

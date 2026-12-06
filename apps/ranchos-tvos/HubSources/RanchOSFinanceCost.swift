@@ -279,7 +279,7 @@ struct RanchOSFinanceTrendBar: Identifiable, Equatable, Sendable {
 
 /// One vendor inside a drilled category. A charge with no vendor is
 /// "No vendor" with a nil id.
-struct RanchOSFinanceVendorBar: Identifiable, Equatable, Sendable {
+struct RanchOSFinanceVendorBar: Identifiable, Equatable, Sendable, Codable {
     var vendorID: UUID?
     var name: String
     var total: Decimal
@@ -319,7 +319,7 @@ struct RanchOSFinanceChartQuery: Equatable, Sendable {
         account: .all, categoryIDs: [], year: nil, month: nil, money: .expenses)
 }
 
-struct RanchOSFinanceCategoryCompare: Identifiable, Equatable, Sendable {
+struct RanchOSFinanceCategoryCompare: Identifiable, Equatable, Sendable, Codable {
     var categoryID: UUID
     var name: String
     var total: Decimal

@@ -254,6 +254,184 @@ final class RanchOSFinanceReportTests: XCTestCase {
         XCTAssertEqual(reloaded.categories.reduce(Decimal(0)) { $0 + $1.total }, reloaded.expenses)
     }
 
+    @MainActor
+    func testLoanBalancesKeepSavedPayoffsAndLeaveAMissingSnapshotBlank() throws {
+        let store = try tempStore()
+        let house = try XCTUnwrap(store.createAccount(name: "First United Bank", kind: .loan, purpose: "House"))
+        let truck = try XCTUnwrap(store.createAccount(name: "SoFi", kind: .loan, purpose: "Truck"))
+        let card = try XCTUnwrap(store.createAccount(name: "Apple Card", kind: .creditCard))
+        store.recordPrincipalSnapshot(
+            accountID: house.id,
+            date: try XCTUnwrap(RanchOSFinanceDates.utcDate(year: 2026, month: 1, day: 15)),
+            amount: 10000)
+        store.recordPrincipalSnapshot(
+            accountID: house.id,
+            date: try XCTUnwrap(RanchOSFinanceDates.utcDate(year: 2026, month: 7, day: 1)),
+            amount: 9600)
+
+        let loans = store.loanBalanceReport(account: .all)
+        XCTAssertEqual(loans.map(\.purpose), ["House", "Truck"])
+        let saved = try XCTUnwrap(loans.first { $0.accountID == house.id })
+        XCTAssertEqual(saved.latestAmount, 9600)
+        XCTAssertEqual(saved.history.map(\.amount), [10000, 9600])
+        XCTAssertEqual(saved.history[0].declineToNewer, 400)
+        XCTAssertNil(saved.history[1].declineToNewer)
+        let bare = try XCTUnwrap(loans.first { $0.accountID == truck.id })
+        XCTAssertNil(bare.latestAmount)
+        XCTAssertNil(bare.latestDate)
+        XCTAssertTrue(bare.history.isEmpty)
+
+        XCTAssertTrue(store.loanBalanceReport(account: .account(card.id)).isEmpty)
+        XCTAssertTrue(store.loanBalanceReport(account: .unassigned).isEmpty)
+        XCTAssertEqual(store.loanBalanceReport(account: .account(house.id)).map(\.accountID), [house.id])
+    }
+
+    @MainActor
+    func testCostReportCountsLinksForTheMonthAndLeavesTheRestUnallocated() throws {
+        let store = try tempStore()
+        let card = try XCTUnwrap(store.createAccount(name: "Apple Card", kind: .creditCard))
+        let csv = """
+        Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By
+        07/04/2026,07/04/2026,A,Prairie Farm Store,Feed,purchase,40.00,Sam
+        06/04/2026,06/04/2026,B,Prairie Farm Store,Feed,purchase,8.00,Sam
+        """
+        let file = store.ingest(fileName: "apple.csv", bytes: Data(csv.utf8), source: card.name, accountID: card.id).file
+        let julyCharge = try XCTUnwrap(store.charges(fileID: file.id).first {
+            RanchOSFinanceDates.parse($0.dateText).map { RanchOSFinanceDates.yearMonth($0).month } == 7
+        })
+        XCTAssertNotNil(store.addExactUse(
+            chargeID: julyCharge.id, kind: .household,
+            recordID: RanchOSFinanceMoney.householdRecordID, amount: 15))
+
+        let costs = store.costReport(month: july, account: .all)
+        XCTAssertEqual(costs.targets.map(\.kind), [.household])
+        XCTAssertEqual(costs.targets.map(\.name), [RanchOSFinanceMoney.householdName])
+        XCTAssertEqual(costs.targets.map(\.total), [15])
+        XCTAssertEqual(costs.unallocated, 25)
+        let june = store.costReport(month: RanchOSFinanceReadyMonth(year: 2026, month: 6), account: .all)
+        XCTAssertTrue(june.targets.isEmpty)
+        XCTAssertEqual(june.unallocated, 8)
+    }
+
+    @MainActor
+    func testTrendUsesEachMonthSummaryOldestFirst() throws {
+        let store = try tempStore()
+        let card = try XCTUnwrap(store.createAccount(name: "Apple Card", kind: .creditCard))
+        let csv = """
+        Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By
+        06/10/2026,06/10/2026,A,Prairie Farm Store,Feed,purchase,10.00,Sam
+        07/10/2026,07/10/2026,B,Prairie Farm Store,Feed,purchase,20.00,Sam
+        07/11/2026,07/11/2026,C,Payroll,Income,payment,-5.00,Sam
+        """
+        _ = store.ingest(fileName: "apple.csv", bytes: Data(csv.utf8), source: card.name, accountID: card.id)
+
+        let trend = store.reportTrend(account: .all)
+        XCTAssertEqual(trend.map(\.id), ["2026-6", "2026-7"])
+        XCTAssertEqual(trend.map(\.expenses), [10, 20])
+        XCTAssertEqual(trend.map(\.topCategoryName), ["Feed", "Feed"])
+        XCTAssertEqual(trend[1].income, store.summaryReport(month: july, account: .all).income)
+        XCTAssertEqual(trend[1].expenses, store.summaryReport(month: july, account: .all).expenses)
+    }
+
+    @MainActor
+    func testSnapshotRoundTripsWithoutStatementOrCredentialFields() throws {
+        let store = try tempStore()
+        let card = try XCTUnwrap(store.createAccount(name: "Apple Card", kind: .creditCard))
+        let csv = """
+        Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By
+        07/02/2026,07/02/2026,A,Prairie Farm Store,Feed,purchase,30.00,Sam
+        """
+        _ = store.ingest(fileName: "apple.csv", bytes: Data(csv.utf8), source: card.name, accountID: card.id)
+        let snapshot = store.reportSnapshot(month: july, account: .all)
+        XCTAssertEqual(snapshot.version, RanchOSFinanceReportSnapshot.version)
+        XCTAssertEqual(snapshot.summary.uncategorizedExpenses, 0)
+        XCTAssertGreaterThan(snapshot.summary.expenses, 0)
+
+        let data = try RanchOSFinanceReportSnapshot.jsonData(snapshot)
+        let again = try RanchOSFinanceReportSnapshot.fromJSON(data)
+        XCTAssertEqual(again, snapshot)
+        XCTAssertEqual(try RanchOSFinanceReportSnapshot.jsonData(again), data)
+
+        let text = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(text.contains("\"version\":1"))
+        for banned in ["downloadURL", "sha256", "password", "credential", "statement"] {
+            XCTAssertFalse(text.lowercased().contains(banned.lowercased()), banned)
+        }
+        let csvText = RanchOSFinanceReportCSV.text(snapshot.summary)
+        XCTAssertTrue(csvText.hasPrefix("RanchOS Finance summary,version 1,"))
+        XCTAssertFalse(csvText.contains("Cost by thing"))
+        XCTAssertFalse(csvText.contains("Loan balance"))
+    }
+
+    @MainActor
+    func testEmptySnapshotStaysEmptyAndUncategorizedStaysNamed() throws {
+        let store = try tempStore()
+        let empty = store.reportSnapshot(month: july, account: .all)
+        XCTAssertTrue(empty.loans.isEmpty)
+        XCTAssertTrue(empty.costs.targets.isEmpty)
+        XCTAssertEqual(empty.costs.unallocated, 0)
+        XCTAssertTrue(empty.trend.isEmpty)
+        XCTAssertEqual(empty.summary.transactionCount, 0)
+        XCTAssertEqual(empty.summary.uncategorizedExpenses, 0)
+        XCTAssertTrue(empty.summary.statusLine.hasPrefix("No transactions for"))
+
+        let bank = try XCTUnwrap(store.createAccount(name: "Prairie Bank", kind: .bank))
+        let csv = """
+        Posted Date,Memo,Amount
+        07/02/2026,CREEK SUPPLY,-30.00
+        """
+        _ = store.ingest(fileName: "bank.csv", bytes: Data(csv.utf8), source: bank.name, accountID: bank.id)
+        let report = store.reportSnapshot(month: july, account: .all)
+        XCTAssertEqual(report.summary.uncategorizedExpenses, 30)
+        XCTAssertEqual(report.summary.expenses, 30)
+        XCTAssertTrue(report.summary.statusLine.hasSuffix("Some charges are Uncategorized"))
+        XCTAssertEqual(report.costs.unallocated, 30)
+        XCTAssertTrue(report.trend.contains { $0.topCategoryName == RanchOSFinanceSuggestionLabels.uncategorized })
+    }
+
+    @MainActor
+    func testSnapshotFileNameAndVersionRejectionAndReadOnlyLocalLoader() throws {
+        let store = try tempStore()
+        let card = try XCTUnwrap(store.createAccount(name: "Apple Card", kind: .creditCard))
+        let csv = """
+        Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By
+        07/02/2026,07/02/2026,A,Prairie Farm Store,Feed,purchase,42.50,Sam
+        """
+        _ = store.ingest(fileName: "apple.csv", bytes: Data(csv.utf8), source: card.name, accountID: card.id)
+        let snapshot = store.reportSnapshot(month: july, account: .all)
+        XCTAssertEqual(RanchOSFinanceReportSnapshot.fileName(snapshot), "RanchOS Finance snapshot 2026-07.json")
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ranch-finance-snapshot-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let validURL = dir.appendingPathComponent(RanchOSFinanceStore.snapshotFileName)
+        try RanchOSFinanceReportSnapshot.jsonData(snapshot).write(to: validURL)
+
+        let viewerStore = try tempStore()
+        XCTAssertTrue(viewerStore.ledger.charges.isEmpty)
+        let loaded = try XCTUnwrap(RanchOSFinanceStore.loadLocalSnapshot(from: validURL))
+        XCTAssertEqual(loaded, snapshot)
+        XCTAssertTrue(viewerStore.ledger.charges.isEmpty)
+
+        var badVersion = snapshot
+        badVersion.version = 99
+        let badVersionData = try RanchOSFinanceReportSnapshot.jsonData(badVersion)
+        XCTAssertThrowsError(try RanchOSFinanceReportSnapshot.fromJSON(badVersionData)) { error in
+            XCTAssertEqual(error as? RanchOSFinanceSnapshotError, .unsupportedVersion(99))
+        }
+        let badVersionURL = dir.appendingPathComponent("bad-version.json")
+        try badVersionData.write(to: badVersionURL)
+        XCTAssertNil(RanchOSFinanceStore.loadLocalSnapshot(from: badVersionURL))
+
+        let corruptURL = dir.appendingPathComponent("corrupt.json")
+        try Data("{not valid json".utf8).write(to: corruptURL)
+        XCTAssertNil(RanchOSFinanceStore.loadLocalSnapshot(from: corruptURL))
+        XCTAssertNil(RanchOSFinanceStore.loadLocalSnapshot(from: dir.appendingPathComponent("missing.json")))
+        XCTAssertNil(RanchOSFinanceStore.loadLocalSnapshot(from: nil))
+    }
+
     // MARK: - Helpers
 
     @MainActor

@@ -309,7 +309,7 @@ struct RanchOSFinanceArchiveOffer: Identifiable, Equatable, Sendable {
 
 /// A calendar month that is finished because the import continues into a
 /// later month. June is ready when the same import also has July.
-struct RanchOSFinanceReadyMonth: Identifiable, Equatable, Sendable {
+struct RanchOSFinanceReadyMonth: Identifiable, Equatable, Sendable, Codable {
     var year: Int
     var month: Int
     var id: String { "\(year)-\(month)" }

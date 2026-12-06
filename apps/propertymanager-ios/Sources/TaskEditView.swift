@@ -40,7 +40,7 @@ struct TaskEditView: View {
         NavigationStack {
             Form {
                 Section("Origin") {
-                    TaskOriginBadge(origin: task.origin)
+                    TaskOriginBadge(task: task)
                     if let manufacturer = task.manufacturer, !manufacturer.isEmpty {
                         LabeledContent("Manufacturer", value: manufacturer)
                     }

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
@@ -164,7 +165,8 @@ class WorkRequestTests(unittest.TestCase):
         self.assertNotIn("1 / 0", sql)
         self.assertNotIn("maintenance_completions", sql)
         params = mutation.call_args.args[1]
-        self.assertEqual(params[4], f"Work request {params[2]}")
+        # Task params come first (task id at 2), then the request row (request id at 12).
+        self.assertEqual(params[14], f"Work request {params[12]}")
 
     def test_top_level_mutation_helper_does_not_wrap_write_cte(self):
         completed = mock.Mock(returncode=0, stdout='{"id":"created"}\n')
@@ -520,73 +522,165 @@ class WorkRequestTests(unittest.TestCase):
             execute.call_args.args[0],
         )
 
-    def test_forged_review_header_never_becomes_triage_or_conversion_actor(self):
-        asset_id = "00000000-0000-0000-0000-000000000030"
-        triaged = stored_request(intake_state="triaged", asset_id=asset_id, category_name="Property", priority="High")
+
+    def _submit_capturing_params(self, **payload_overrides):
         with mock.patch.object(
             self.api.pm_db,
             "execute_one_json",
-            side_effect=[stored_request(), {"is_pseudo": False}, triaged],
-        ), \
-             mock.patch.object(self.api.pm_db, "execute_top_level_one_json", return_value={"id": "r"}) as mutation:
-            response = self.client.post("/v1/work-requests/r/triage", json={"area": "North barn", "asset_id": asset_id,
-                                        "category_name": "Property", "priority": "High", "reason": "Verified"},
-                                        headers=self.headers(review=True, forged="forged-reviewer"))
+            side_effect=[None, {"is_pseudo": False}, stored_request()],
+        ), mock.patch.object(
+            self.api.pm_db, "execute_top_level_one_json", return_value={"id": "created"}
+        ) as mutation:
+            response = self.client.post(
+                "/v1/work-requests", json=self.payload(**payload_overrides), headers=self.headers()
+            )
+        self._last_submit_sql = mutation.call_args.args[0] if mutation.called else ""
+        return response, (mutation.call_args.args[1] if mutation.called else None)
+
+    def test_requested_due_date_is_stored_at_ranch_midday(self):
+        import task_schedule
+        from datetime import date, datetime, timedelta, timezone
+
+        due = task_schedule.ranch_today(datetime.now(timezone.utc)) + timedelta(days=14)
+        response, params = self._submit_capturing_params(due_date=due.isoformat())
+        self.assertEqual(response.status_code, 201)
+        # Task: last_done at 9, next_due at 10. Request: last_done at 16, next_due at 17.
+        self.assertEqual(params[10], task_schedule.due_at_for_date(due))
+        self.assertEqual(params[17], task_schedule.due_at_for_date(due))
+        self.assertNotEqual(params[16], params[17])
+
+    def test_submission_without_due_date_keeps_due_at_submission(self):
+        from datetime import timedelta
+
+        response, params = self._submit_capturing_params()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(params[16], params[17])
+        self.assertEqual(params[10], params[9] + timedelta(days=30))
+
+    def test_invalid_due_dates_are_rejected_before_any_write(self):
+        import task_schedule
+        from datetime import datetime, timedelta, timezone
+
+        today = task_schedule.ranch_today(datetime.now(timezone.utc))
+        for bad in ((today - timedelta(days=1)).isoformat(), "next week", 14,
+                    (today + timedelta(days=400)).isoformat()):
+            with self.subTest(due_date=bad), \
+                 mock.patch.object(self.api.pm_db, "execute_one_json", side_effect=[None, {"is_pseudo": False}]), \
+                 mock.patch.object(self.api.pm_db, "execute_top_level_one_json") as mutation:
+                response = self.client.post(
+                    "/v1/work-requests", json=self.payload(due_date=bad), headers=self.headers()
+                )
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.get_json().get("field"), "due_date")
+            mutation.assert_not_called()
+
+    def test_public_request_reports_only_a_picked_due_date(self):
+        import work_requests
+
+        picked = stored_request(next_due="2026-12-18T18:00:00+00:00")
+        self.assertEqual(work_requests._public_request(picked)["due_date"], "2026-12-18")
+        unpicked = stored_request(next_due=stored_request()["submitted_at"])
+        self.assertIsNone(work_requests._public_request(unpicked)["due_date"])
+
+    def test_submission_creates_a_linked_one_time_task_in_the_same_write(self):
+        response, params = self._submit_capturing_params(
+            description="Gate latch is bent\nIt will not close all the way."
+        )
+        self.assertEqual(response.status_code, 201)
+        short_number = params[12].replace("-", "")[:6].upper()
+        self.assertEqual(params[4], f"Gate latch is bent (WR {short_number})")
+        self.assertEqual(params[5], "One time")
+        sql = self._last_submit_sql
+        for token in ("created_task AS (", "'Scheduled'", "'converted'", "converted_task_id", "t.id",
+                      "conversion_event AS (", "'task created at submission'"):
+            self.assertIn(token, sql)
+        # Draft materials and photos land on the task, where the person works the request.
+        self.assertIn("'request_draft', now(), now() FROM created_task", sql)
+        self.assertIn("FROM created_task r JOIN locked_attachments", sql)
+
+    def test_completing_a_work_request_task_retires_it_and_closes_the_request(self):
+        task = {"id": "task", "frequency": "One time", "warning_days": 7, "asset_id": "asset",
+                "schedule_kind": "calendar", "kind": "Scheduled", "intake_state": None}
+        source = {"id": "request-1", "intake_state": "converted"}
+        done = {"id": "task", "is_active": False}
+        with mock.patch.object(self.api.pm_db, "execute_one_json", side_effect=[task, source, done]), \
+             mock.patch.object(self.api.ms, "complete_task_meter", return_value=None), \
+             mock.patch.object(self.api.pm_db, "execute_script") as write, \
+             mock.patch.object(self.api, "enrich_tasks", side_effect=lambda rows: rows):
+            response = self.client.post("/tasks/task/complete", json={}, headers=self.headers())
         self.assertEqual(response.status_code, 200)
-        triage_sql, triage_params = mutation.call_args.args
-        self.assertIn("triaged_request", triage_sql)
-        self.assertIn(SERVER_REVIEWER, repr(triage_params))
-        self.assertNotIn("forged-reviewer", repr(triage_params))
+        self.assertFalse(response.get_json()["is_active"])
+        statements = [sql for sql, _ in write.call_args.args[0]]
+        self.assertTrue(any("INSERT INTO propertymanager.maintenance_completions" in sql for sql in statements))
+        self.assertTrue(any("SET is_active = false" in sql for sql in statements))
+        self.assertTrue(any("intake_state = 'closed'" in sql for sql in statements))
 
-        with mock.patch.object(self.api.pm_db, "execute_one_json", return_value=triaged), \
-             mock.patch.object(self.api.pm_db, "execute_top_level_one_json", return_value={"id": "scheduled"}) as mutation:
-            conversion = self.client.post("/v1/work-requests/r/convert", headers=self.headers(review=True, forged="forged-reviewer"))
-        self.assertEqual(conversion.status_code, 200)
-        sql, params = mutation.call_args.args
-        self.assertIn("claimed_request", sql)
-        self.assertIn("WHERE id = %s AND kind = 'Work Request' AND intake_state = 'triaged'", sql)
-        self.assertIn("|| ' [' || id::text || ']'", sql)
-        self.assertIn(SERVER_REVIEWER, repr(params))
-        self.assertNotIn("forged-reviewer", repr(params))
+    def test_closing_statement_writes_the_event_only_when_the_request_closes(self):
+        import work_requests
 
-    def test_concurrent_triage_claim_creates_one_state_event(self):
-        triaged = stored_request(intake_state="triaged")
-        asset_id = "00000000-0000-0000-0000-000000000030"
-        with mock.patch.object(
-            self.api.pm_db,
-            "execute_one_json",
-            side_effect=[
-                stored_request(),
-                {"is_pseudo": False},
-                triaged,
-                stored_request(),
-                {"is_pseudo": False},
-            ],
-        ), \
-             mock.patch.object(self.api.pm_db, "execute_top_level_one_json", side_effect=[{"id": "r"}, None]) as mutation:
-            first = self.client.post("/v1/work-requests/r/triage", json={"area": "North barn", "asset_id": asset_id,
-                                     "category_name": "Property", "priority": "High", "reason": "Verified"},
-                                     headers=self.headers(review=True))
-            second = self.client.post("/v1/work-requests/r/triage", json={"area": "North barn", "asset_id": asset_id,
-                                      "category_name": "Property", "priority": "High", "reason": "Verified"},
-                                      headers=self.headers(review=True))
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(second.status_code, 409)
-        claims = [call.args[0] for call in mutation.call_args_list if "triaged_request" in call.args[0]]
-        self.assertEqual(len(claims), 2)
-        self.assertIn("INSERT INTO propertymanager.maintenance_task_intake_events", claims[0])
+        statements = work_requests.close_work_request_statements("task", "operator")
+        self.assertEqual(len(statements), 1)
+        sql, params = statements[0]
+        # Retire only an active task, close only a converted request, log only that change.
+        self.assertIn("WHERE id = %s AND is_active = true", sql)
+        self.assertIn("FROM retired_task task", sql)
+        self.assertIn("request.intake_state = 'converted'", sql)
+        self.assertIn("FROM closed_request request", sql)
+        self.assertNotIn("VALUES", sql)
+        self.assertEqual(params[0], "task")
+        self.assertEqual(params[2], "operator")
 
-    def test_concurrent_conversion_claim_allows_exactly_one_scheduled_task(self):
-        converted = stored_request(intake_state="converted", converted_task_id="scheduled")
-        with mock.patch.object(self.api.pm_db, "execute_one_json", side_effect=[converted, converted]), \
-             mock.patch.object(self.api.pm_db, "execute_top_level_one_json", side_effect=[{"id": "scheduled"}, None]) as mutation:
-            first = self.client.post("/v1/work-requests/r/convert", headers=self.headers(review=True))
-            second = self.client.post("/v1/work-requests/r/convert", headers=self.headers(review=True))
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(second.status_code, 409)
-        claim_queries = [call.args[0] for call in mutation.call_args_list if "claimed_request" in call.args[0]]
-        self.assertEqual(len(claim_queries), 2)
-        self.assertIn("UPDATE propertymanager.maintenance_tasks", claim_queries[0])
+    def test_metered_work_request_completion_closes_in_the_same_statement(self):
+        task = {"id": "task", "frequency": "One time", "warning_days": 7, "asset_id": "asset",
+                "schedule_kind": "calendar", "kind": "Scheduled", "intake_state": None}
+        source = {"id": "request-1", "intake_state": "converted"}
+        meter = {"applied_meter": True, "meter_value_decimal": Decimal("5"), "asset_id": "asset",
+                 "meter_reading_id": "reading"}
+        with mock.patch.object(self.api.pm_db, "execute_one_json",
+                               side_effect=[task, source, {"id": "task", "is_active": False}]), \
+             mock.patch.object(self.api.ms, "complete_task_meter", return_value=meter), \
+             mock.patch.object(self.api.ms, "apply_task_completion_transaction", return_value=True) as apply, \
+             mock.patch.object(self.api.pm_db, "execute_script") as write, \
+             mock.patch.object(self.api, "enrich_tasks", side_effect=lambda rows: rows):
+            response = self.client.post("/tasks/task/complete", json={}, headers=self.headers())
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(apply.call_args.kwargs["close_work_request"])
+        write.assert_not_called()
+
+    def test_completing_an_ordinary_task_does_not_touch_intake(self):
+        task = {"id": "task", "frequency": "Monthly", "warning_days": 7, "asset_id": "asset",
+                "schedule_kind": "calendar", "kind": "Scheduled", "intake_state": None}
+        with mock.patch.object(self.api.pm_db, "execute_one_json", side_effect=[task, None, {"id": "task"}]), \
+             mock.patch.object(self.api.ms, "complete_task_meter", return_value=None), \
+             mock.patch.object(self.api.pm_db, "execute_script") as write, \
+             mock.patch.object(self.api, "enrich_tasks", side_effect=lambda rows: rows):
+            response = self.client.post("/tasks/task/complete", json={}, headers=self.headers())
+        self.assertEqual(response.status_code, 200)
+        statements = [sql for sql, _ in write.call_args.args[0]]
+        self.assertFalse(any("is_active = false" in sql or "'closed'" in sql for sql in statements))
+
+    def test_task_rows_report_their_source_work_request(self):
+        self.assertIn("AS work_request_id", self.api.TASK_COLUMNS)
+        self.assertIn("r.converted_task_id = maintenance_tasks.id", self.api.TASK_COLUMNS)
+
+    def test_same_report_twice_gets_distinct_task_titles(self):
+        # (area, item) is unique on tasks; two "Test" reports in one area must not collide.
+        _, first = self._submit_capturing_params(description="Test")
+        _, second = self._submit_capturing_params(description="Test", area="North barn")
+        self.assertTrue(first[4].startswith("Test (WR "))
+        self.assertNotEqual(first[4], second[4])
+        import work_requests
+
+        long_title = work_requests._work_request_task_title("x" * 200, "abcdef12-0000")
+        self.assertLessEqual(len(long_title), 72)
+        self.assertTrue(long_title.endswith(" (WR ABCDEF)"))
+
+    def test_review_routes_are_gone(self):
+        # Saving a request creates its task; there is no triage or convert step.
+        for path in ("/v1/work-requests/r/triage", "/v1/work-requests/r/convert"):
+            with self.subTest(path=path):
+                response = self.client.post(path, json={}, headers=self.headers(review=True))
+                self.assertEqual(response.status_code, 404)
 
 
 if __name__ == "__main__":

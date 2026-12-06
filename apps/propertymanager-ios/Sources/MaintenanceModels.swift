@@ -28,16 +28,27 @@ enum OriginFilter: String, CaseIterable, Identifiable {
     case all = "All Origins"
     case manufacturer = "Manufacturer"
     case owner = "Owner-added"
+    case workRequest = "Work Requests"
 
     var id: String { rawValue }
 
-    var matches: TaskOrigin? {
+    /// Work-request tasks are stored as owner tasks; they get their own filter instead of Owner-added.
+    func includes(_ task: MaintenanceTask) -> Bool {
         switch self {
-        case .all: return nil
-        case .manufacturer: return .manufacturer
-        case .owner: return .owner
+        case .all: return true
+        case .manufacturer: return !task.isWorkRequest && task.origin == .manufacturer
+        case .owner: return !task.isWorkRequest && task.origin == .owner
+        case .workRequest: return task.isWorkRequest
         }
     }
+
+    /// Work Requests lists every open request, including ones due past the two-week window,
+    /// whatever the status filter says, soonest due first.
+    var showsBeyondSchedulingWindow: Bool { self == .workRequest }
+    var ignoresStatusFilter: Bool { self == .workRequest }
+    var listsByDueDate: Bool { self == .workRequest }
+
+    static let workRequestSectionName = "Work requests · soonest due first"
 }
 
 enum DueStatus: String, Codable {
@@ -131,7 +142,12 @@ struct MaintenanceTask: Identifiable, Codable, Hashable {
     var manufacturer: String?
     var sourceManualName: String?
     var origin: TaskOrigin
+    /// The work request this task was created from, when it came from one.
+    var workRequestId: UUID?
     var parts: [MaintenancePart]?
+
+    var isWorkRequest: Bool { workRequestId != nil }
+    var originLabel: String { isWorkRequest ? "Work request" : origin.label }
 
     enum CodingKeys: String, CodingKey {
         case id, area, item, priority, frequency, notes, vendor, parts, manufacturer, origin
@@ -163,6 +179,7 @@ struct MaintenanceTask: Identifiable, Codable, Hashable {
         case isActive = "is_active"
         case primaryPartNumber = "primary_part_number"
         case sourceManualName = "source_manual_name"
+        case workRequestId = "work_request_id"
     }
 
     init(from decoder: Decoder) throws {
@@ -209,6 +226,7 @@ struct MaintenanceTask: Identifiable, Codable, Hashable {
             let manual = sourceManualName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             origin = manual.isEmpty ? .owner : .manufacturer
         }
+        workRequestId = try c.decodeIfPresent(UUID.self, forKey: .workRequestId)
         parts = try c.decodeIfPresent([MaintenancePart].self, forKey: .parts)
     }
 

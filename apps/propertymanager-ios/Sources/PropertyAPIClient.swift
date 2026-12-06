@@ -3,17 +3,26 @@ import Foundation
 enum PropertyAPIError: LocalizedError {
     case invalidURL
     case serverMessage(String)
+    case httpStatus(Int, String)
     case lowerReadingConfirmation(LowerReadingPreview)
 
     var errorDescription: String? {
         switch self {
         case .invalidURL:
             return "Invalid API URL."
-        case .serverMessage(let message):
+        case .serverMessage(let message), .httpStatus(_, let message):
             return message
         case .lowerReadingConfirmation:
             return "Reading is lower than current. Confirmation required."
         }
+    }
+
+    /// True for HTTP 4xx client/validation rejections where retrying the exact same payload cannot succeed.
+    var isClientValidationError: Bool {
+        if case .httpStatus(let code, _) = self {
+            return (400 ... 499).contains(code) && code != 408 && code != 429
+        }
+        return false
     }
 }
 
@@ -22,6 +31,10 @@ extension Error {
     var isCancellation: Bool {
         if self is CancellationError { return true }
         return (self as? URLError)?.code == .cancelled
+    }
+
+    var isClientValidationError: Bool {
+        (self as? PropertyAPIError)?.isClientValidationError ?? false
     }
 }
 
@@ -80,9 +93,10 @@ final class PropertyAPIClient {
         guard let http = response as? HTTPURLResponse else { return }
         guard (200 ... 299).contains(http.statusCode) else {
             if let err = try? JSONDecoder().decode(APIErrorBody.self, from: data) {
-                throw PropertyAPIError.serverMessage(err.message ?? err.error ?? err.code ?? "HTTP \(http.statusCode)")
+                let message = err.message ?? err.error ?? err.code ?? "HTTP \(http.statusCode)"
+                throw PropertyAPIError.httpStatus(http.statusCode, message)
             }
-            throw PropertyAPIError.serverMessage("HTTP \(http.statusCode)")
+            throw PropertyAPIError.httpStatus(http.statusCode, "HTTP \(http.statusCode)")
         }
     }
 

@@ -176,3 +176,87 @@ final class TaskToDoFilterTests: XCTestCase {
         return try decoder.decode(MaintenanceTask.self, from: JSONSerialization.data(withJSONObject: json))
     }
 }
+
+final class WorkRequestTaskFilterTests: XCTestCase {
+    private func task(origin: String, workRequestID: UUID? = nil, nextDue: String = "2027-03-01T18:00:00Z") throws -> MaintenanceTask {
+        var json: [String: Any] = [
+            "id": UUID().uuidString, "area": "North barn", "item": "Gate latch is bent",
+            "category_name": "House", "priority": "Medium", "frequency": "One time",
+            "next_due": nextDue, "origin": origin,
+        ]
+        if let workRequestID { json["work_request_id"] = workRequestID.uuidString }
+        return try JSONDecoder.propertyManager.decode(
+            MaintenanceTask.self, from: JSONSerialization.data(withJSONObject: json)
+        )
+    }
+
+    func testWorkRequestTasksHaveTheirOwnFilterAndBadge() throws {
+        let request = try task(origin: "owner", workRequestID: UUID())
+        let owner = try task(origin: "owner")
+        let manual = try task(origin: "manufacturer")
+
+        XCTAssertTrue(request.isWorkRequest)
+        XCTAssertEqual(request.originLabel, "Work request")
+        XCTAssertEqual(owner.originLabel, "Owner-added")
+
+        XCTAssertTrue(OriginFilter.workRequest.includes(request))
+        XCTAssertFalse(OriginFilter.workRequest.includes(owner))
+        XCTAssertFalse(OriginFilter.owner.includes(request))
+        XCTAssertTrue(OriginFilter.owner.includes(owner))
+        XCTAssertTrue(OriginFilter.manufacturer.includes(manual))
+        XCTAssertTrue(OriginFilter.all.includes(request))
+    }
+
+    func testOnlyTheWorkRequestFilterShowsWorkPastTheTwoWeekWindow() {
+        XCTAssertTrue(OriginFilter.workRequest.showsBeyondSchedulingWindow)
+        XCTAssertFalse(OriginFilter.all.showsBeyondSchedulingWindow)
+        XCTAssertFalse(OriginFilter.owner.showsBeyondSchedulingWindow)
+    }
+
+    @MainActor
+    func testWorkRequestsListEveryOpenRequestSoonestDueFirst() throws {
+        func iso(daysFromNow days: Int) -> String {
+            ISO8601DateFormatter().string(from: Date().addingTimeInterval(Double(days) * 86_400))
+        }
+        let store = PropertyStore()
+        let later = try task(origin: "owner", workRequestID: UUID(), nextDue: iso(daysFromNow: 30))
+        let soon = try task(origin: "owner", workRequestID: UUID(), nextDue: iso(daysFromNow: 7))
+        let ordinary = try task(origin: "owner", nextDue: iso(daysFromNow: -1))
+        store.tasks = [later, ordinary, soon]
+        store.filter = .toDo
+        store.originFilter = .workRequest
+
+        let sections = store.groupedTasks
+        XCTAssertEqual(sections.count, 1)
+        XCTAssertEqual(sections.first?.name, OriginFilter.workRequestSectionName)
+        // To Do would hide both (due next week and next month); Work Requests shows them, soonest first.
+        XCTAssertEqual(sections.first?.tasks.map(\.id), [soon.id, later.id])
+
+        store.originFilter = .all
+        XCTAssertFalse(store.filteredTasks.contains { $0.id == later.id })
+    }
+
+    @MainActor
+    func testRescheduledWorkRequestStaysInTheWorkRequestsView() throws {
+        let store = PropertyStore()
+        let request = try task(origin: "owner", workRequestID: UUID())
+        store.tasks = [request]
+        // Rescheduled past the window: other views drop it, Work Requests keeps listing it.
+        store.showBypassed(request, keepListed: false)
+        store.originFilter = .all
+        store.filter = .all
+        XCTAssertFalse(store.filteredTasks.contains { $0.id == request.id })
+        store.originFilter = .workRequest
+        XCTAssertTrue(store.filteredTasks.contains { $0.id == request.id })
+    }
+
+    @MainActor
+    func testCompletedWorkRequestTaskLeavesTheList() throws {
+        let store = PropertyStore()
+        var request = try task(origin: "owner", workRequestID: UUID())
+        store.tasks = [request]
+        request.isActive = false
+        store.showCleared(request)
+        XCTAssertTrue(store.tasks.isEmpty)
+    }
+}

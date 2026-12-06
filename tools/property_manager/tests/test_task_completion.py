@@ -170,8 +170,13 @@ class TaskCompletionTests(unittest.TestCase):
         self.assertIn("inserted_reading AS", sql)
         self.assertIn("inserted_completion AS", sql)
         self.assertIn("updated_task AS", sql)
+        self.assertIn("closed_request AS", sql)
+        self.assertIn("FROM closed_request request", sql)
         self.assertEqual(execute.call_count, 1)
         recalc.assert_called_once_with("asset", 1)
+        # An ordinary task stays active and closes nothing.
+        params = execute.call_args.args[1]
+        self.assertEqual(params[-4:-2], (False, False))
 
     def test_atomic_json_helper_uses_tcp_connection_when_configured(self):
         cursor = mock.MagicMock()
@@ -254,7 +259,7 @@ class TaskCompletionTests(unittest.TestCase):
         }
 
         with mock.patch.object(
-            self.api.pm_db, "execute_one_json", side_effect=[task, updated]
+            self.api.pm_db, "execute_one_json", side_effect=[task, None, updated]
         ), mock.patch.object(
             self.api.ms, "complete_task_meter", return_value=meter_result
         ), mock.patch.object(

@@ -840,8 +840,13 @@ def apply_task_completion_transaction(
     meter_result: dict[str, Any],
     operator_identity: str | None,
     integration_identity: str | None,
+    close_work_request: bool = False,
 ) -> bool:
-    """Atomically append the meter reading, completion, and rescheduled task state."""
+    """Atomically append the meter reading, completion, and rescheduled task state.
+
+    With ``close_work_request`` the same statement also retires the task and closes the
+    work request it came from, so a completed work request can never be left open.
+    """
     asset_id = str(meter_result["asset_id"])
     reading_id = str(meter_result["meter_reading_id"])
     meter_value = decimal_to_db(meter_result["meter_value_decimal"])
@@ -916,10 +921,24 @@ def apply_task_completion_transaction(
                    next_due_meter_value = %s,
                    deferred_until = NULL,
                    result_notes = COALESCE(%s, result_notes),
+                   is_active = CASE WHEN %s THEN false ELSE task.is_active END,
                    updated_at = now()
                FROM inserted_completion completion
                WHERE task.id = completion.task_id
                RETURNING task.id
+           ), closed_request AS (
+               UPDATE propertymanager.maintenance_tasks request
+               SET intake_state = 'closed', updated_at = now()
+               FROM updated_task task
+               WHERE %s AND request.converted_task_id = task.id
+                 AND request.kind = 'Work Request' AND request.intake_state = 'converted'
+               RETURNING request.id
+           ), closed_event AS (
+               INSERT INTO propertymanager.maintenance_task_intake_events
+                   (id, task_id, from_state, to_state, actor, reason)
+               SELECT %s, request.id, 'converted', 'closed', %s, 'task completed'
+               FROM closed_request request
+               RETURNING id
            ), result AS (
                SELECT task.id, meter.meter_epoch
                FROM updated_task task
@@ -945,6 +964,10 @@ def apply_task_completion_transaction(
             meter_value,
             next_due_meter,
             note,
+            close_work_request,
+            close_work_request,
+            str(uuid4()),
+            operator_identity or "propertymanager",
         ),
     )
     if updated is not None:

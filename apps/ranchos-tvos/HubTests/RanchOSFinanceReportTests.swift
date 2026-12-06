@@ -509,6 +509,11 @@ final class RanchOSFinanceReportTests: XCTestCase {
         XCTAssertTrue(fallbackDialog.hasPrefix("From your read-only snapshot:"))
         XCTAssertTrue(fallbackDialog.contains("July 2026"))
         XCTAssertTrue(emptyStore.ledger.charges.isEmpty)
+#if canImport(AppIntents) && !os(tvOS)
+        XCTAssertEqual(
+            ShowRanchFinanceSummaryIntent.authenticationPolicy,
+            .requiresLocalDeviceAuthentication)
+#endif
     }
 
     // MARK: - Helpers

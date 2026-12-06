@@ -56,6 +56,7 @@ struct ShowRanchFinanceSummaryIntent: AppIntent {
         "Reads this month's deterministic Ranch Finance summary from this device without changing any data."
     )
     static let openAppWhenRun: Bool = false
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let message = await MainActor.run {

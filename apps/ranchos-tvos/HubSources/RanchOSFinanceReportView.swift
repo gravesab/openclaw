@@ -63,6 +63,9 @@ struct RanchOSFinanceReportsPage: View {
     @State private var importedSnapshot: RanchOSFinanceReportSnapshot?
     @State private var importedSnapshotName: String?
     @State private var snapshotMessage: String?
+#if !os(tvOS)
+    @State private var highlightText: String?
+#endif
     @Environment(\.horizontalSizeClass) private var reportWidth
 
     /// Menu pickers fit a touch screen. The Mac keeps its popup picker.
@@ -111,6 +114,9 @@ struct RanchOSFinanceReportsPage: View {
                     let trend = snapshot.trend
                     if usesStackedSummary {
                         summary(report)
+#if !os(tvOS)
+                        highlightCard
+#endif
                         categoryChart(report)
                         categories(report)
                         trendChart(trend, monthLabel: report.month.label)
@@ -120,6 +126,9 @@ struct RanchOSFinanceReportsPage: View {
                         costsSection(costs)
                     } else {
                         summary(report)
+#if !os(tvOS)
+                        highlightCard
+#endif
                         LazyVGrid(
                             columns: [
                                 GridItem(.flexible(), alignment: .top),
@@ -164,6 +173,14 @@ struct RanchOSFinanceReportsPage: View {
             if phase == .active { store.reloadFromDisk() }
         }
 #if !os(tvOS)
+        .task(id: activeSnapshot) {
+            highlightText = nil
+            guard let snapshot = activeSnapshot else { return }
+            let generated = await RanchOSFinanceLiveReportHighlighter().highlight(for: snapshot)
+            if !Task.isCancelled {
+                highlightText = generated
+            }
+        }
         .fileImporter(
             isPresented: $importingSnapshot,
             allowedContentTypes: [.json],
@@ -173,6 +190,26 @@ struct RanchOSFinanceReportsPage: View {
         }
 #endif
     }
+
+#if !os(tvOS)
+    @ViewBuilder
+    private var highlightCard: some View {
+        if let highlightText {
+            RanchOSFinanceChartBox("On-device highlight") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(highlightText)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Generated on device from the report totals above. The figures in the cards are the report.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+#endif
 
     private var importedSnapshotBanner: some View {
         RanchOSFinanceChartBox("Read-only snapshot") {

@@ -313,15 +313,37 @@ def fixture_signal() -> dict:
     }
 
 
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+BIND_HOST = os.environ.get("JARVIS_BIND_HOST", "127.0.0.1").strip() or "127.0.0.1"
+
+
+def allowed_cors_origin(origin: str, host: str) -> str | None:
+    """Allow CORS only for same-origin or loopback origins; never wildcard or reflect arbitrary origins."""
+    if not origin:
+        return None
+    parsed = urlparse(origin)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    if host and parsed.netloc == host:
+        return origin
+    if (parsed.hostname or "").lower() in _LOOPBACK_HOSTS:
+        return origin
+    return None
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WEBROOT), **kwargs)
 
     def end_headers(self):
         origin = self.headers.get("Origin", "")
-        self.send_header("Access-Control-Allow-Origin", origin or "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        host = self.headers.get("Host", "")
+        cors_origin = allowed_cors_origin(origin, host)
+        if cors_origin is not None:
+            self.send_header("Access-Control-Allow-Origin", cors_origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
@@ -561,9 +583,10 @@ if __name__ == "__main__":
     print(f"Routes: {LOCKED_ROUTES}")
     print(f"DEV:  http://localhost:{PORT}/dev-only?env=dev or /index-dev-only.html")
     print(f"PROD: http://localhost:{PORT}/prod-only?env=prod or /index-prod-only.html")
+    print(f"Bind: {BIND_HOST}:{PORT}")
     print(f"Live API: http://localhost:{PORT}/api/signal?env={OWN_ENV}")
     print(f"Env API: http://localhost:{PORT}/api/env?env={OWN_ENV}")
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    server = ThreadingHTTPServer((BIND_HOST, PORT), Handler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

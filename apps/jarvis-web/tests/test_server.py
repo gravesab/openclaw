@@ -212,13 +212,32 @@ class SignalApiTests(LiveServerCase):
                 else:
                     self.fail("corrupt signal file was not rejected")
 
-    def test_cors_header_present(self) -> None:
+    def test_cors_header_restricted_to_loopback_and_same_origin(self) -> None:
+        from urllib.request import Request
+
         with tempfile.TemporaryDirectory() as tmp:
             missing = str(Path(tmp) / "nope.json")
             with patch.object(server, "SIGNAL_FILE", Path(missing)):
-                _, headers, _ = self.get("/api/signal")
-        ctype = {k.lower(): v for k, v in headers.items()}
-        self.assertIn("access-control-allow-origin", ctype)
+                # No Origin header: no wildcard '*' emitted.
+                _, bare_headers, _ = self.get("/api/signal")
+                bare = {k.lower(): v for k, v in bare_headers.items()}
+                self.assertNotIn("access-control-allow-origin", bare)
+
+                # Loopback Origin: allowed and echoed with Vary: Origin.
+                loopback_origin = f"http://127.0.0.1:{self.port}"
+                req_ok = Request(self.url("/api/signal"), headers={"Origin": loopback_origin})
+                with urlopen(req_ok) as res:
+                    ok_headers = {k.lower(): v for k, v in res.headers.items()}
+                self.assertEqual(ok_headers.get("access-control-allow-origin"), loopback_origin)
+                self.assertEqual(ok_headers.get("vary"), "Origin")
+
+                # Arbitrary untrusted Origin: refused (not reflected).
+                req_bad = Request(self.url("/api/signal"), headers={"Origin": "https://evil.example"})
+                with urlopen(req_bad) as res:
+                    bad_headers = {k.lower(): v for k, v in res.headers.items()}
+                self.assertNotIn("access-control-allow-origin", bad_headers)
+
+        self.assertEqual(server.BIND_HOST, "127.0.0.1")
 
 
 class EnvApiTests(LiveServerCase):
@@ -307,7 +326,7 @@ class ArtifactTests(LiveServerCase):
         ctype = {k.lower(): v for k, v in headers.items()}
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype["content-type"])
-        self.assertIn("access-control-allow-origin", ctype)
+        self.assertNotIn("access-control-allow-origin", ctype)
         expected = (
             Path(server.WEBROOT) / "index-connected.html"
         ).read_bytes()

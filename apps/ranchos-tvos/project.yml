@@ -280,6 +280,8 @@ targets:
       - path: HubSources/RanchOSFinanceCost.swift
       - path: HubSources/RanchOSFinanceCostView.swift
       - path: HubSources/RanchOSFinanceReport.swift
+      - path: HubSources/RanchOSFinanceReportHighlight.swift
+      - path: HubSources/RanchOSFinanceSummaryIntent.swift
       - path: HubSources/RanchOSFinanceReportView.swift
       - path: HubSources/RanchOSFinanceEntry.swift
       - path: HubSources/RanchOSFinanceStatementWatch.swift

@@ -101,6 +101,14 @@
 		A7C3E91B4D2F6085C1A9B7E4 /* RanchOSTVFinanceReportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E2D3C4B5A69788796A5B4C /* RanchOSTVFinanceReportView.swift */; };
 		B8D4FA2C5E307196D2BAC8F5 /* RanchOSTVFinanceReportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E2D3C4B5A69788796A5B4C /* RanchOSTVFinanceReportView.swift */; };
 		E1072D5F8163A4C905EDFB28 /* RanchOSTVFinanceReportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E2D3C4B5A69788796A5B4C /* RanchOSTVFinanceReportView.swift */; };
+		A11B22C33D44E55F66001101 /* RanchOSFinanceReportHighlight.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20011223344556677889901 /* RanchOSFinanceReportHighlight.swift */; };
+		A11B22C33D44E55F66001102 /* RanchOSFinanceReportHighlight.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20011223344556677889901 /* RanchOSFinanceReportHighlight.swift */; };
+		A11B22C33D44E55F66001103 /* RanchOSFinanceReportHighlight.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20011223344556677889901 /* RanchOSFinanceReportHighlight.swift */; };
+		A11B22C33D44E55F66001104 /* RanchOSFinanceReportHighlight.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20011223344556677889901 /* RanchOSFinanceReportHighlight.swift */; };
+		B22C33D44E55F66A77002201 /* RanchOSFinanceSummaryIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20011223344556677889902 /* RanchOSFinanceSummaryIntent.swift */; };
+		B22C33D44E55F66A77002202 /* RanchOSFinanceSummaryIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20011223344556677889902 /* RanchOSFinanceSummaryIntent.swift */; };
+		B22C33D44E55F66A77002203 /* RanchOSFinanceSummaryIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20011223344556677889902 /* RanchOSFinanceSummaryIntent.swift */; };
+		B22C33D44E55F66A77002204 /* RanchOSFinanceSummaryIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20011223344556677889902 /* RanchOSFinanceSummaryIntent.swift */; };
 		5E49256CA0A994D9E07CE57E /* RanchOSLivestockBrowserModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE1A6843BA52192829BC0BCC /* RanchOSLivestockBrowserModel.swift */; };
 		5EF1C52FFE2B06B3D54F0E06 /* RanchOSFinanceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80CAF4956A3CCA014E019216 /* RanchOSFinanceView.swift */; };
 		6100BD294ACE07247478E096 /* RanchPeopleOSAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 879F16470DEA5D158E6B0FA0 /* RanchPeopleOSAssets.xcassets */; };
@@ -287,6 +295,8 @@
 		A19114E28316BE53FC523170 /* RanchOSLivestockStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RanchOSLivestockStoreTests.swift; sourceTree = "<group>"; };
 		A1B8A9136A6169C711EDC465 /* RanchOSFinanceReportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RanchOSFinanceReportView.swift; sourceTree = "<group>"; };
 		F1E2D3C4B5A69788796A5B4C /* RanchOSTVFinanceReportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RanchOSTVFinanceReportView.swift; sourceTree = "<group>"; };
+		F20011223344556677889901 /* RanchOSFinanceReportHighlight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RanchOSFinanceReportHighlight.swift; sourceTree = "<group>"; };
+		F20011223344556677889902 /* RanchOSFinanceSummaryIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RanchOSFinanceSummaryIntent.swift; sourceTree = "<group>"; };
 		A20B13B702C280E25102FA85 /* RanchOSLivestockConnectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RanchOSLivestockConnectionTests.swift; sourceTree = "<group>"; };
 		A3003EA886A27D564871AA1C /* RanchOSFinanceEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RanchOSFinanceEntry.swift; sourceTree = "<group>"; };
 		A406FEC6CD35B245385A73C2 /* RanchOSFinanceCategorizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RanchOSFinanceCategorizer.swift; sourceTree = "<group>"; };
@@ -342,6 +352,8 @@
 				1F46AED77EEB8366BA0AA9A7 /* RanchOSFinanceImportResult.swift */,
 				2F6D958D1D62A4E5DEACD23F /* RanchOSFinanceImportResultView.swift */,
 				64DFA276D6FFA4AF909A85D5 /* RanchOSFinanceReport.swift */,
+				F20011223344556677889901 /* RanchOSFinanceReportHighlight.swift */,
+				F20011223344556677889902 /* RanchOSFinanceSummaryIntent.swift */,
 				A1B8A9136A6169C711EDC465 /* RanchOSFinanceReportView.swift */,
 				F1E2D3C4B5A69788796A5B4C /* RanchOSTVFinanceReportView.swift */,
 				733E3319BDEBD15F487B97F7 /* RanchOSFinanceStatementWatch.swift */,
@@ -715,6 +727,8 @@
 				F7A0F3AE0314F5FEFB01268E /* RanchOSFinanceReport.swift in Sources */,
 				5177F693DA972978C713D40D /* RanchOSFinanceReportView.swift in Sources */,
 				A7C3E91B4D2F6085C1A9B7E4 /* RanchOSTVFinanceReportView.swift in Sources */,
+				A11B22C33D44E55F66001101 /* RanchOSFinanceReportHighlight.swift in Sources */,
+				B22C33D44E55F66A77002201 /* RanchOSFinanceSummaryIntent.swift in Sources */,
 				CC9034A5AA5B85F9FCBFA7C3 /* RanchOSFinanceStatementWatch.swift in Sources */,
 				B14334F6E2A3CDDAE747C82A /* RanchOSFinanceStore.swift in Sources */,
 				A7506C01C334F20D0B03FB2B /* RanchOSFinanceView.swift in Sources */,
@@ -776,6 +790,8 @@
 				64238914A78D5416767C1C13 /* RanchOSFinanceReport.swift in Sources */,
 				068EF1F23CDF692E7F1B1293 /* RanchOSFinanceReportView.swift in Sources */,
 				B8D4FA2C5E307196D2BAC8F5 /* RanchOSTVFinanceReportView.swift in Sources */,
+				A11B22C33D44E55F66001102 /* RanchOSFinanceReportHighlight.swift in Sources */,
+				B22C33D44E55F66A77002202 /* RanchOSFinanceSummaryIntent.swift in Sources */,
 				59BEC48E0384D9DB32DB3515 /* RanchOSFinanceStatementWatch.swift in Sources */,
 				51AD625090DBBB9A7824C685 /* RanchOSFinanceStore.swift in Sources */,
 				706AFEC795AAADEC44F9D2AB /* RanchOSFinanceView.swift in Sources */,
@@ -840,6 +856,8 @@
 				A1DD078470FECEB4C0AFB727 /* RanchOSFinanceImportResultTests.swift in Sources */,
 				2C3D86094C929009F9E42FC5 /* RanchOSFinanceLoanBalanceTests.swift in Sources */,
 				8537D945719C09C18486BC93 /* RanchOSFinanceReport.swift in Sources */,
+				A11B22C33D44E55F66001103 /* RanchOSFinanceReportHighlight.swift in Sources */,
+				B22C33D44E55F66A77002203 /* RanchOSFinanceSummaryIntent.swift in Sources */,
 				752BF11DEECF83BFAE20D12F /* RanchOSFinanceReportTests.swift in Sources */,
 				875FEDE0DF883C4E123683F9 /* RanchOSFinanceReportView.swift in Sources */,
 				EB3BC4DC6651DAB5F936307C /* RanchOSFinanceStatementWatch.swift in Sources */,
@@ -902,6 +920,8 @@
 				5DFDB79337141D72066275B0 /* RanchOSFinanceReport.swift in Sources */,
 				39584908E5384DBCAEA959C8 /* RanchOSFinanceReportView.swift in Sources */,
 				E1072D5F8163A4C905EDFB28 /* RanchOSTVFinanceReportView.swift in Sources */,
+				A11B22C33D44E55F66001104 /* RanchOSFinanceReportHighlight.swift in Sources */,
+				B22C33D44E55F66A77002204 /* RanchOSFinanceSummaryIntent.swift in Sources */,
 				67316394079AEF5224C986E9 /* RanchOSFinanceStatementWatch.swift in Sources */,
 				CB2EA9D9E8233519DAEDCE92 /* RanchOSFinanceStore.swift in Sources */,
 				2D77A498B9F69F750008F196 /* RanchOSFinanceView.swift in Sources */,

@@ -458,6 +458,59 @@ final class RanchOSFinanceReportTests: XCTestCase {
         XCTAssertNil(RanchOSFinanceStore.loadLocalSnapshot(from: nil))
     }
 
+    @MainActor
+    func testOnDeviceHighlightPromptAndCleaningStaySecretFreeAndBounded() throws {
+        let store = try tempStore()
+        let card = try XCTUnwrap(store.createAccount(name: "Apple Card", kind: .creditCard))
+        let csv = """
+        Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By
+        07/02/2026,07/02/2026,SECRET_MEMO_1234,Prairie Farm Store,Feed,purchase,42.50,Sam
+        """
+        _ = store.ingest(fileName: "secret-statement-9999.csv", bytes: Data(csv.utf8), source: card.name, accountID: card.id)
+        let snapshot = store.reportSnapshot(month: july, account: .all)
+
+        let prompt = RanchOSFinanceReportHighlighter.prompt(for: snapshot)
+        XCTAssertTrue(prompt.contains("July 2026"))
+        XCTAssertTrue(prompt.contains("Feed"))
+        XCTAssertFalse(prompt.contains("secret-statement-9999.csv"))
+        XCTAssertFalse(prompt.contains("SECRET_MEMO_1234"))
+
+        XCTAssertEqual(
+            RanchOSFinanceReportHighlighter.clean("  \"Expenses totaled $43.\nFeed was the top category.\"  "),
+            "Expenses totaled $43. Feed was the top category.")
+        XCTAssertNil(RanchOSFinanceReportHighlighter.clean("   \n\t  "))
+        XCTAssertNil(RanchOSFinanceReportHighlighter.clean(String(repeating: "a", count: 281)))
+        XCTAssertNil(RanchOSFinanceReportHighlighter.clean("bad\u{0007}bell"))
+    }
+
+    @MainActor
+    func testReadOnlySummaryIntentFormatterCoversLedgerSnapshotAndEmptyWithoutMutation() throws {
+        let store = try tempStore()
+        XCTAssertEqual(
+            RanchOSFinanceSummaryIntentFormatter.spokenSummary(from: store, localSnapshot: nil),
+            RanchOSFinanceSummaryIntentFormatter.emptyMessage)
+
+        let card = try XCTUnwrap(store.createAccount(name: "Apple Card", kind: .creditCard))
+        let csv = """
+        Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By
+        07/02/2026,07/02/2026,A,Prairie Farm Store,Feed,purchase,42.50,Sam
+        """
+        _ = store.ingest(fileName: "apple.csv", bytes: Data(csv.utf8), source: card.name, accountID: card.id)
+        let snapshot = store.reportSnapshot(month: july, account: .all)
+
+        let liveDialog = RanchOSFinanceSummaryIntentFormatter.spokenSummary(from: store, localSnapshot: nil)
+        XCTAssertTrue(liveDialog.contains("July 2026"))
+        XCTAssertTrue(liveDialog.contains("Feed"))
+        XCTAssertFalse(liveDialog.contains("read-only snapshot"))
+
+        let emptyStore = try tempStore()
+        let fallbackDialog = RanchOSFinanceSummaryIntentFormatter.spokenSummary(
+            from: emptyStore, localSnapshot: snapshot)
+        XCTAssertTrue(fallbackDialog.hasPrefix("From your read-only snapshot:"))
+        XCTAssertTrue(fallbackDialog.contains("July 2026"))
+        XCTAssertTrue(emptyStore.ledger.charges.isEmpty)
+    }
+
     // MARK: - Helpers
 
     @MainActor

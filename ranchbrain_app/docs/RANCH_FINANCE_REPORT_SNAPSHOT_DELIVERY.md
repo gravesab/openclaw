@@ -39,19 +39,23 @@ follow those totals. They are not a second ledger.
 
 ## Apple Intelligence and App Intents
 
-On-device Foundation Models are already used for a vendor's first category,
-and only when the vendor name makes the category obvious. The report screens
-do not call a model.
+On-device Foundation Models are used in two strictly bounded, fail-closed places:
 
-A later on-device highlight could read the snapshot's month label, totals,
-and category names through `FoundationModels` on macOS, iPadOS, and iOS, with
-`#if canImport(FoundationModels) && !os(tvOS)`. If the model is missing or
-throws, the screen keeps the deterministic cards and says nothing extra.
-Apple TV has no Foundation Models path. It shows the cards.
+- Vendor first-category suggestions (`RanchOSFinanceCategorizer.swift`), only
+  when the vendor name alone makes the category obvious.
+- Optional read-only report highlights (`RanchOSFinanceReportHighlight.swift`)
+  on macOS 26+, iPadOS 26+, and iOS 26+ via `#if canImport(FoundationModels) && !os(tvOS)`.
+  The highlighter reads only the snapshot's month label, totals, status line,
+  and top category names. If Apple Intelligence is unavailable or throws, it
+  fails closed silently to `nil` and the deterministic cards stay unchanged.
+  Apple TV omits it completely.
 
-A read-only App Intent such as "Show this month's Ranch Finance summary"
-would speak the same `statusLine` and totals. It is not registered. It must
-not post, recategorize, or send the snapshot off the device.
+A read-only App Intent (`ShowRanchFinanceSummaryIntent` and
+`RanchOSFinanceShortcuts` in `RanchOSFinanceSummaryIntent.swift`, compiled on
+macOS 15+ and iOS/iPadOS 18+ via `#if canImport(AppIntents) && !os(tvOS)`)
+speaks the deterministic `statusLine`, totals, and top category from the
+device's local ledger or read-only snapshot. It never posts, recategorizes, or
+sends data off the device.
 
 ## Delivery path, not wired
 

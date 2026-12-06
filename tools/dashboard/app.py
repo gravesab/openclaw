@@ -2177,7 +2177,7 @@ def get_ollama_running_models(timeout=2):
     """Query Ollama /api/ps over HTTP for loaded-model telemetry without SSH."""
     parsed = urlparse(str(OLLAMA_HOST or "").strip())
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        return {"ok": False, "models": [], "loaded_count": 0, "vram_bytes": 0}
+        return {"ok": False, "models": [], "loaded_count": 0, "vram_bytes": 0, "size_bytes": 0}
     try:
         resp = requests.get(f"{parsed.scheme}://{parsed.netloc}/api/ps", timeout=timeout)
         resp.raise_for_status()
@@ -2194,14 +2194,20 @@ def get_ollama_running_models(timeout=2):
             for item in raw_models
             if isinstance(item, dict)
         )
+        size_bytes = sum(
+            int(item.get("size") or 0)
+            for item in raw_models
+            if isinstance(item, dict)
+        )
         return {
             "ok": True,
             "models": names,
             "loaded_count": len(names),
             "vram_bytes": vram_bytes,
+            "size_bytes": size_bytes,
         }
     except Exception:
-        return {"ok": False, "models": [], "loaded_count": 0, "vram_bytes": 0}
+        return {"ok": False, "models": [], "loaded_count": 0, "vram_bytes": 0, "size_bytes": 0}
 
 
 def m4_ai_health_panel_html(ollama=None, omlx=None, llama_cpp=None):
@@ -2334,6 +2340,13 @@ PY_REMOTE
             if ps_info["vram_bytes"] > 0:
                 vram_gib = ps_info["vram_bytes"] / (1024**3)
                 m4["memory_note"] = f"Ollama VRAM (/api/ps): {vram_gib:.1f} GiB · host RAM requires SSH"
+            elif ps_info.get("size_bytes", 0) > 0:
+                size_gib = ps_info["size_bytes"] / (1024**3)
+                m4["memory_note"] = f"Ollama memory (/api/ps): {size_gib:.1f} GiB · host RAM requires SSH"
+            elif ps_info["loaded_count"] > 0:
+                m4["memory_note"] = (
+                    f"Ollama active (/api/ps, {ps_info['loaded_count']} loaded) · host RAM requires SSH"
+                )
             else:
                 m4["memory_note"] = "Ollama idle (/api/ps) · host RAM requires optional SSH metrics"
         else:

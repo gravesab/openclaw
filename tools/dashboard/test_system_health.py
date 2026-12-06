@@ -274,6 +274,7 @@ class SystemHealthTests(unittest.TestCase):
                     "models": ["qwen3.5:9b"],
                     "loaded_count": 1,
                     "vram_bytes": int(6.6 * (1024**3)),
+                    "size_bytes": int(6.6 * (1024**3)),
                 },
             ),
         ):
@@ -283,17 +284,26 @@ class SystemHealthTests(unittest.TestCase):
         self.assertNotIn("Status: unknown", loaded_html)
         self.assertNotIn("Used: unknown GiB", loaded_html)
 
+        # Unified-memory / CPU-loaded model reports size > 0 with size_vram == 0.
         with (
             mock.patch.object(dashboard, "M4_SSH_KEY", "/missing/key"),
             mock.patch.object(dashboard.Path, "is_file", return_value=False),
             mock.patch.object(
                 dashboard,
                 "get_ollama_running_models",
-                return_value={"ok": True, "models": [], "loaded_count": 0, "vram_bytes": 0},
+                return_value={
+                    "ok": True,
+                    "models": ["hermes3:8b"],
+                    "loaded_count": 1,
+                    "vram_bytes": 0,
+                    "size_bytes": int(4.7 * (1024**3)),
+                },
             ),
         ):
-            idle_html = dashboard.m4_ai_health_panel_html(ollama, omlx, llama_cpp)
-        self.assertIn("Online via HTTP API (idle, 0 loaded)", idle_html)
+            cpu_loaded_html = dashboard.m4_ai_health_panel_html(ollama, omlx, llama_cpp)
+        self.assertIn("Online via HTTP API (1 loaded: hermes3:8b)", cpu_loaded_html)
+        self.assertIn("Ollama memory (/api/ps): 4.7 GiB", cpu_loaded_html)
+        self.assertNotIn("Ollama idle", cpu_loaded_html)
 
         with (
             mock.patch.object(dashboard, "M4_SSH_KEY", "/missing/key"),
@@ -301,7 +311,39 @@ class SystemHealthTests(unittest.TestCase):
             mock.patch.object(
                 dashboard,
                 "get_ollama_running_models",
-                return_value={"ok": False, "models": [], "loaded_count": 0, "vram_bytes": 0},
+                return_value={
+                    "ok": True,
+                    "models": ["llama3.2:3b"],
+                    "loaded_count": 1,
+                    "vram_bytes": 0,
+                    "size_bytes": 0,
+                },
+            ),
+        ):
+            active_unknown_size_html = dashboard.m4_ai_health_panel_html(ollama, omlx, llama_cpp)
+        self.assertIn("Ollama active (/api/ps, 1 loaded)", active_unknown_size_html)
+        self.assertNotIn("Ollama idle", active_unknown_size_html)
+
+        with (
+            mock.patch.object(dashboard, "M4_SSH_KEY", "/missing/key"),
+            mock.patch.object(dashboard.Path, "is_file", return_value=False),
+            mock.patch.object(
+                dashboard,
+                "get_ollama_running_models",
+                return_value={"ok": True, "models": [], "loaded_count": 0, "vram_bytes": 0, "size_bytes": 0},
+            ),
+        ):
+            idle_html = dashboard.m4_ai_health_panel_html(ollama, omlx, llama_cpp)
+        self.assertIn("Online via HTTP API (idle, 0 loaded)", idle_html)
+        self.assertIn("Ollama idle (/api/ps)", idle_html)
+
+        with (
+            mock.patch.object(dashboard, "M4_SSH_KEY", "/missing/key"),
+            mock.patch.object(dashboard.Path, "is_file", return_value=False),
+            mock.patch.object(
+                dashboard,
+                "get_ollama_running_models",
+                return_value={"ok": False, "models": [], "loaded_count": 0, "vram_bytes": 0, "size_bytes": 0},
             ),
         ):
             tags_html = dashboard.m4_ai_health_panel_html(ollama, omlx, llama_cpp)

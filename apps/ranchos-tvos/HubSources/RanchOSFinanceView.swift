@@ -11,8 +11,12 @@ import AppKit
 /// category and the vendors assigned to it. Charts totals expenses by
 /// category. By week is 52 weeks, by month is 12 months, and semi-annual is
 /// the six months of that half. Reports summarizes one month for one account.
-/// The Mac and iPad present this screen. The iPhone shows the monthly report.
-/// tvOS compiles this file and never presents it.
+/// The Mac and iPad present this screen. Regular width uses a segmented
+/// page control. Compact width, including iPhone Slide Over, keeps a
+/// scrolling row of page names. The iPhone module itself shows the monthly
+/// report. Loan payoff entry is on the Mac and iPad. The statement-folder
+/// watch stays on the Mac: it reads a folder on that computer. tvOS compiles
+/// this file and never presents it.
 struct RanchOSFinanceScreen: View {
     private enum Page: Hashable {
         case recent
@@ -33,12 +37,13 @@ struct RanchOSFinanceScreen: View {
     @FocusState private var focusedLoanName: UUID?
     @State private var linkDrafts: [UUID: String] = [:]
     @State private var linkProblems: [UUID: String] = [:]
-#if os(macOS)
+#if !os(tvOS)
     @State private var principalDrafts: [UUID: String] = [:]
     @State private var principalDates: [UUID: Date] = [:]
     @State private var principalProblems: [UUID: String] = [:]
     @FocusState private var focusedPrincipal: UUID?
 #endif
+    @Environment(\.horizontalSizeClass) private var financeWidth
     @FocusState private var focusedLink: UUID?
     @State private var editingLinks: Set<UUID> = []
     @State private var accountPendingRemoval: RanchOSFinanceAccount?
@@ -81,6 +86,18 @@ struct RanchOSFinanceScreen: View {
     @ViewBuilder
     private var financePageBar: some View {
 #if os(iOS)
+        if financeWidth == .compact {
+            financePagePills
+        } else {
+            financeSegmentedPicker
+        }
+#else
+        financeSegmentedPicker
+#endif
+    }
+
+#if os(iOS)
+    private var financePagePills: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(financePages, id: \.page) { item in
@@ -93,7 +110,10 @@ struct RanchOSFinanceScreen: View {
             .padding(.vertical, 8)
         }
         .background(.bar)
-#else
+    }
+#endif
+
+    private var financeSegmentedPicker: some View {
         Picker("Finance page", selection: $page) {
             Text("Recent transactions").tag(Page.recent)
             Text("Accounts").tag(Page.accounts)
@@ -109,7 +129,6 @@ struct RanchOSFinanceScreen: View {
         .background(.regularMaterial)
 #else
         .background(.bar)
-#endif
 #endif
     }
 
@@ -454,7 +473,7 @@ struct RanchOSFinanceScreen: View {
 #endif
                         .ranchEntry(loanPurposeBinding(account))
                     }
-#if os(macOS)
+#if !os(tvOS)
                     if account.kind == .loan {
                         loanPrincipalSection(account)
                     }
@@ -1769,7 +1788,7 @@ struct RanchOSFinanceScreen: View {
             set: { store.setLoanPurpose(accountID: account.id, purpose: $0) })
     }
 
-#if os(macOS)
+#if !os(tvOS)
     @ViewBuilder
     private func loanPrincipalSection(_ account: RanchOSFinanceAccount) -> some View {
         if let current = store.principalBalance(accountID: account.id) {
@@ -1785,22 +1804,7 @@ struct RanchOSFinanceScreen: View {
             Text("Payoff balance as of \(RanchOSFinanceDates.display(principalDates[account.id] ?? Date()))")
                 .font(.subheadline)
         }
-        HStack(spacing: 8) {
-            TextField("Balance", text: principalDraft(account), prompt: Text("$0.00"))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 160)
-                .ranchEntry(principalDraft(account), kind: .number)
-                .focused($focusedPrincipal, equals: account.id)
-                .onChange(of: focusedPrincipal) { _, focused in
-                    if focused != account.id { formatPrincipalDraft(account.id) }
-                }
-            DatePicker("Date", selection: principalDate(account), displayedComponents: .date)
-                .datePickerStyle(.field)
-                .fixedSize()
-            Button("Save payoff") { commitPrincipal(account.id) }
-                .buttonStyle(.bordered)
-                .help("Saves this amount as the payoff balance for the date shown. The newest date is the loan balance.")
-        }
+        principalFields(account)
         .onAppear {
             if principalDates[account.id] == nil {
                 principalDates[account.id] = Date()
@@ -1811,6 +1815,50 @@ struct RanchOSFinanceScreen: View {
                 .font(.caption)
                 .foregroundStyle(.red)
         }
+    }
+
+    @ViewBuilder
+    private func principalFields(_ account: RanchOSFinanceAccount) -> some View {
+        if financeWidth == .compact {
+            VStack(alignment: .leading, spacing: 8) {
+                principalBalanceField(account)
+                principalDateField(account)
+                principalSaveButton(account)
+            }
+        } else {
+            HStack(spacing: 8) {
+                principalBalanceField(account)
+                principalDateField(account)
+                principalSaveButton(account)
+            }
+        }
+    }
+
+    private func principalBalanceField(_ account: RanchOSFinanceAccount) -> some View {
+        TextField("Balance", text: principalDraft(account), prompt: Text("$0.00"))
+            .textFieldStyle(.roundedBorder)
+            .frame(width: financeWidth == .compact ? nil : 160)
+            .ranchEntry(principalDraft(account), kind: .number)
+            .focused($focusedPrincipal, equals: account.id)
+            .onChange(of: focusedPrincipal) { _, focused in
+                if focused != account.id { formatPrincipalDraft(account.id) }
+            }
+    }
+
+    private func principalDateField(_ account: RanchOSFinanceAccount) -> some View {
+        DatePicker("Date", selection: principalDate(account), displayedComponents: .date)
+#if os(macOS)
+            .datePickerStyle(.field)
+#else
+            .datePickerStyle(.compact)
+#endif
+            .fixedSize()
+    }
+
+    private func principalSaveButton(_ account: RanchOSFinanceAccount) -> some View {
+        Button("Save payoff") { commitPrincipal(account.id) }
+            .buttonStyle(.bordered)
+            .help("Saves this amount as the payoff balance for the date shown. The newest date is the loan balance.")
     }
 
     private func principalDraft(_ account: RanchOSFinanceAccount) -> Binding<String> {

@@ -279,7 +279,7 @@ struct RanchOSFinanceTrendBar: Identifiable, Equatable, Sendable {
 
 /// One vendor inside a drilled category. A charge with no vendor is
 /// "No vendor" with a nil id.
-struct RanchOSFinanceVendorBar: Identifiable, Equatable, Sendable {
+struct RanchOSFinanceVendorBar: Identifiable, Equatable, Sendable, Codable {
     var vendorID: UUID?
     var name: String
     var total: Decimal
@@ -319,7 +319,7 @@ struct RanchOSFinanceChartQuery: Equatable, Sendable {
         account: .all, categoryIDs: [], year: nil, month: nil, money: .expenses)
 }
 
-struct RanchOSFinanceCategoryCompare: Identifiable, Equatable, Sendable {
+struct RanchOSFinanceCategoryCompare: Identifiable, Equatable, Sendable, Codable {
     var categoryID: UUID
     var name: String
     var total: Decimal
@@ -879,7 +879,7 @@ extension RanchOSFinanceStore {
 
     /// Card and loan statements treat a positive amount as money out. A bank
     /// statement treats a negative amount as money out. Income is the other direction.
-    private func chartValue(_ charge: RanchOSFinanceCharge, money: RanchOSFinanceChartMoney) -> Decimal {
+    func chartValue(_ charge: RanchOSFinanceCharge, money: RanchOSFinanceChartMoney) -> Decimal {
         guard let amount = RanchOSFinanceCSV.parseAmount(charge.amountText) else { return 0 }
         let spent = moneyOutIsPositive(fileID: charge.fileID) ? amount : -amount
         switch money {

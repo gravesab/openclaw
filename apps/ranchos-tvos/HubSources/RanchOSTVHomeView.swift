@@ -121,7 +121,7 @@ private struct RanchOSTVModuleDetailView: View {
 
     var body: some View {
         if module == .finance {
-            RanchOSFinancePhoneSummary()
+            RanchOSTVFinanceReportView()
         } else {
             fixtureDetail
         }
@@ -208,7 +208,7 @@ private struct RanchOSTVModuleDetailView: View {
         case .livestock:
             livestockContent
         case .finance:
-            financeContent
+            EmptyView()
         }
     }
 
@@ -279,19 +279,6 @@ private struct RanchOSTVModuleDetailView: View {
     }
 
     @ViewBuilder
-    private var financeContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ForEach(RanchOSTVFinanceReport.allCases) { report in
-                RanchOSTVDetailCard(
-                    item: RanchOSTVDetailItem(
-                        title: report.title,
-                        detail: report.emptyDetail,
-                        symbolName: report.symbolName))
-            }
-        }
-    }
-
-    @ViewBuilder
     private var livestockContent: some View {
         switch livestockStore.presentation {
         case .fixture:
@@ -350,39 +337,6 @@ private struct RanchOSTVModuleDetailView: View {
         }
     }
 
-}
-
-private enum RanchOSTVFinanceReport: String, CaseIterable, Identifiable {
-    case expenses
-    case income
-    case weeks
-    case targets
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .expenses: "Expenses by category"
-        case .income: "Income by category"
-        case .weeks: "Month by week"
-        case .targets: "Cost by target"
-        }
-    }
-
-    var emptyDetail: String {
-        switch self {
-        case .expenses, .income, .weeks, .targets:
-            "Live finance summary is not connected."
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .expenses, .income: "chart.bar.fill"
-        case .weeks: "calendar"
-        case .targets: "tag.fill"
-        }
-    }
 }
 
 private struct RanchOSTVAssetSummaryCard: View {

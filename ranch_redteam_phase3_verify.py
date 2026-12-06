@@ -64,6 +64,22 @@ if webhook_src:
 else:
     log("TG-WEBHOOK: FILE NOT FOUND", "WARN")
 
+# 1b. Telegram owner-only lockdown (DEV)
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+try:
+    from tools.security import telegram_lockdown as _tg_lockdown
+
+    for _lk_name, (_lk_ok, _lk_detail) in _tg_lockdown.audit_repo_telegram_guards(ROOT).items():
+        log(f"{_lk_name}: {'PASS' if _lk_ok else 'FAIL'} - {_lk_detail}")
+    _st_ok, _st_detail = _tg_lockdown.run_lockdown_selftest()
+    log(f"TG-LOCKDOWN-POLICY-SELFTEST: {'PASS' if _st_ok else 'FAIL'} - {_st_detail}")
+    _dev_cfg = _tg_lockdown.audit_dev_config_file(record_chain=False)
+    _dev_level = "WARN" if _dev_cfg["status"] == "SKIP" else ("ERROR" if _dev_cfg["status"] == "FAIL" else "INFO")
+    log(f"TG-LOCKDOWN-DEV-CONFIG: {_dev_cfg['status']} - {_dev_cfg['detail']}", _dev_level)
+except Exception as _exc:
+    log(f"TG-LOCKDOWN-IMPORT: FAIL - {type(_exc).__name__}: {_exc}", "ERROR")
+
 # 2. Egress allowlist
 ollama_cfg = read(ROOT/"tools/ai_intelligence/ollama_config.py")
 omlx_cfg = read(ROOT/"tools/ai_intelligence/omlx_config.py")

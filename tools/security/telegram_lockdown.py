@@ -185,7 +185,7 @@ def _audit_account_block(
     group_policy = (
         account_cfg.get("groupPolicy")
         or default_group_policy
-        or "allowlist"
+        or "missing"
     )
     if group_policy == "open":
         findings.append(
@@ -200,7 +200,7 @@ def _audit_account_block(
             {
                 "code": "TG-LOCKDOWN-GROUP-POLICY",
                 "severity": "critical",
-                "detail": f"{label}.groupPolicy is {group_policy!r}; must be 'disabled' or 'allowlist'",
+                "detail": f"{label}.groupPolicy is {group_policy!r}; must be explicitly set to 'disabled' or 'allowlist'",
             }
         )
 

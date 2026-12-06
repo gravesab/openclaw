@@ -134,6 +134,14 @@ class TelegramLockdownTests(unittest.TestCase):
         self.assertIn("TG-LOCKDOWN-GROUP-WILDCARD", codes)
         self.assertIn("TG-LOCKDOWN-TOPIC-OPEN", codes)
 
+    def test_rejects_missing_group_policy_without_default(self):
+        cfg = _strict_cfg()
+        cfg["channels"]["telegram"].pop("groupPolicy")
+        report = tg.audit_telegram_config(cfg)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["group_policy"], "missing")
+        self.assertIn("TG-LOCKDOWN-GROUP-POLICY", {f["code"] for f in report["findings"]})
+
     def test_rejects_missing_or_wildcard_owner_allow_from(self):
         cfg = _strict_cfg()
         cfg["commands"] = {}

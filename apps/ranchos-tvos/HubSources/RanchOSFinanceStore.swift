@@ -497,6 +497,22 @@ final class RanchOSFinanceStore {
         rememberTypedAccountNames()
     }
 
+    /// Reads a ledger file into an in-memory store (`persistenceURL == nil`)
+    /// so normalization never rewrites the on-disk ledger file.
+    static func readOnly(from url: URL? = defaultPersistenceURL()) -> RanchOSFinanceStore {
+        let store = RanchOSFinanceStore(persistenceURL: nil)
+        guard let url,
+            let data = try? Data(contentsOf: url),
+            let decoded = try? JSONDecoder().decode(RanchOSFinanceLedger.self, from: data),
+            decoded.version == Self.ledgerVersion
+        else { return store }
+        store.ledger = decoded
+        store.chartCache.clear()
+        store.foldOtherIntoUncategorized()
+        store.rememberTypedAccountNames()
+        return store
+    }
+
     static func defaultPersistenceURL() -> URL? {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
         else { return nil }

@@ -516,6 +516,34 @@ final class RanchOSFinanceReportTests: XCTestCase {
 #endif
     }
 
+    @MainActor
+    func testReadOnlyStoreLoaderNeverRewritesLedgerFileOnDisk() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ranch-finance-readonly-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ledgerURL = dir.appendingPathComponent(RanchOSFinanceStore.ledgerFileName)
+
+        let writer = RanchOSFinanceStore(persistenceURL: ledgerURL)
+        let card = try XCTUnwrap(writer.createAccount(name: "Custom Bank Card", kind: .creditCard))
+        let csv = """
+        Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By
+        07/02/2026,07/02/2026,A,Prairie Farm Store,Feed,purchase,42.50,Sam
+        """
+        _ = writer.ingest(fileName: "apple.csv", bytes: Data(csv.utf8), source: card.name, accountID: card.id)
+
+        // Mutate the on-disk JSON to drop `addedNames` so normal init would call `persist()`.
+        var rawLedger = try JSONDecoder().decode(RanchOSFinanceLedger.self, from: Data(contentsOf: ledgerURL))
+        rawLedger.addedNames = []
+        let originalBytes = try JSONEncoder().encode(rawLedger)
+        try originalBytes.write(to: ledgerURL)
+
+        let readOnly = RanchOSFinanceStore.readOnly(from: ledgerURL)
+        let dialog = RanchOSFinanceSummaryIntentFormatter.spokenSummary(from: readOnly, localSnapshot: nil)
+        XCTAssertTrue(dialog.contains("July 2026"))
+        XCTAssertEqual(try Data(contentsOf: ledgerURL), originalBytes)
+    }
+
     // MARK: - Helpers
 
     @MainActor

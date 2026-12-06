@@ -60,8 +60,8 @@ struct ShowRanchFinanceSummaryIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let message = await MainActor.run {
-            let store = RanchOSFinanceStore()
-            store.reloadFromDisk()
+            let store = RanchOSFinanceStore.readOnly(
+                from: RanchOSFinanceStore.defaultPersistenceURL())
             let fallback = RanchOSFinanceStore.loadLocalSnapshot(
                 from: RanchOSFinanceStore.defaultSnapshotURL())
             return RanchOSFinanceSummaryIntentFormatter.spokenSummary(

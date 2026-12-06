@@ -1,0 +1,24 @@
+[Unit]
+Description=Jarvis read-only trace subscriber for the DEV OpenClaw Gateway
+After=openclaw-gateway-2026-9-4-dev.service
+Wants=openclaw-gateway-2026-9-4-dev.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/gravesab/ai/projects/jarvis-router-dev
+# Sandbox: this client never reads or writes the shared ~/.openclaw state.
+Environment=JARVIS_GW_HOME=/home/gravesab/ai/projects/jarvis-router-dev/gw-home
+Environment=HOME=/home/gravesab/ai/projects/jarvis-router-dev/gw-home
+Environment=OPENCLAW_HOME=/home/gravesab/ai/projects/jarvis-router-dev/gw-home
+Environment=OPENCLAW_STATE_DIR=/home/gravesab/ai/projects/jarvis-router-dev/gw-home/.openclaw
+Environment=OPENCLAW_GATEWAY_RUNTIME=/home/gravesab/ai/projects/openclaw-dev-2026.9.4/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js
+Environment=JARVIS_GATEWAY_URL=ws://127.0.0.1:19091
+Environment=OPENCLAW_TRACE_EVENTS_PATH=/tmp/jarvis-trace.jsonl
+Environment=JARVIS_CAPTURE_LOG=/home/gravesab/ai/projects/jarvis-router-dev/gw-home/capture.log
+EnvironmentFile=/home/gravesab/.config/openclaw-dev-2026.9.4/gateway.env
+ExecStart=/home/gravesab/ai/runtimes/node-v26.8.2-linux-x64/bin/node /home/gravesab/ai/projects/jarvis-router-dev/gateway_trace.mjs
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
